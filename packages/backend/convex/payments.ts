@@ -15,7 +15,12 @@ import { BOOKING_BLOCK_MINUTES } from "./lib/booking";
 import { normalizeStripeCouponCode, validateCouponInput } from "./lib/coupons";
 import { assertRateLimit, normalizeRateLimitKey } from "./rateLimiter";
 import { getEffectiveServicePricingForVehicle } from "./lib/pricing";
-import { delay, getStripeSecretKey, stripeApiCall } from "./lib/stripeApi";
+import {
+  delay,
+  extractStripePromotionCodeCoupon,
+  getStripeSecretKey,
+  stripeApiCall,
+} from "./lib/stripeApi";
 import {
   getAvailableGiftCardBalance,
   normalizeGiftCardCode,
@@ -283,6 +288,39 @@ async function retireStripeInvoice(stripeInvoiceId: string): Promise<void> {
     return;
   }
   if (stripeInvoice.status === "draft") {
+    // Delete every invoice item attached to the draft before deleting the draft
+    // itself: deleting a draft invoice in Stripe returns attached items back to
+    // pending on the customer profile.
+    let startingAfter: string | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const query = new URLSearchParams({
+        invoice: stripeInvoiceId,
+        limit: "100",
+      });
+      if (startingAfter) {
+        query.set("starting_after", startingAfter);
+      }
+      const itemsPage = await stripeApiCall(`invoiceitems?${query.toString()}`, {
+        method: "GET",
+      });
+      const items = Array.isArray(itemsPage?.data) ? itemsPage.data : [];
+      for (const item of items) {
+        if (typeof item?.id === "string" && item.id.startsWith("ii_")) {
+          await stripeApiCall(`invoiceitems/${encodeURIComponent(item.id)}`, {
+            method: "DELETE",
+          });
+        }
+      }
+      if (!itemsPage?.has_more || items.length === 0) {
+        break;
+      }
+      const lastId = items[items.length - 1]?.id;
+      if (typeof lastId !== "string" || !lastId) {
+        break;
+      }
+      startingAfter = lastId;
+    }
+
     await stripeApiCall(`invoices/${stripeInvoiceId}`, {
       method: "DELETE",
     });
@@ -885,6 +923,87 @@ async function requireInvoicePaymentAccess(
 
 // === Payment Intents (for deposits and final payments) ===
 
+async function createPaymentIntentImpl(args: {
+  amount: number;
+  currency: string;
+  customerId: string;
+  invoiceId: Id<"invoices">;
+  paymentType: "deposit" | "final_payment";
+  metadata?: Record<string, unknown>;
+}) {
+  // Validate Stripe configuration early; throws if missing.
+  getStripeSecretKey();
+
+  const amountInCents = Math.round(args.amount * 100);
+  const body = new URLSearchParams({
+    amount: amountInCents.toString(),
+    currency: args.currency,
+    customer: args.customerId,
+    "automatic_payment_methods[enabled]": "true",
+  });
+  const extraMetadata: Record<string, string> = {};
+  if (args.metadata && typeof args.metadata === "object") {
+    for (const [key, value] of Object.entries(args.metadata)) {
+      if (value !== undefined && value !== null) {
+        extraMetadata[key] = String(value);
+      }
+    }
+  }
+  appendMetadata(body, {
+    ...extraMetadata,
+    invoiceId: String(args.invoiceId),
+    type: args.paymentType,
+  });
+
+  return await stripeApiCall("payment_intents", {
+    method: "POST",
+    body,
+  });
+}
+
+async function requirePaymentIntentAccess(
+  ctx: any,
+  paymentIntent: any,
+  userId: Id<"users">,
+): Promise<void> {
+  if (await isAdmin(ctx)) {
+    return;
+  }
+  const invoiceId = paymentIntent?.metadata?.invoiceId;
+  if (typeof invoiceId === "string" && invoiceId) {
+    const invoice = await ctx.runQuery(internal.invoices.getByIdInternal, {
+      invoiceId: invoiceId as Id<"invoices">,
+    });
+    if (invoice && invoice.userId === userId) {
+      return;
+    }
+  }
+  const user = await ctx.runQuery(internal.users.getByIdInternal, { userId });
+  if (
+    user?.stripeCustomerId &&
+    typeof paymentIntent?.customer === "string" &&
+    paymentIntent.customer === user.stripeCustomerId
+  ) {
+    return;
+  }
+  throw new Error("Access denied");
+}
+
+// Create a Payment Intent internally (for scheduled/internal flows)
+export const createPaymentIntentInternal = internalAction({
+  args: {
+    amount: v.number(), // Amount in dollars
+    currency: v.string(),
+    customerId: v.string(),
+    invoiceId: v.id("invoices"),
+    paymentType: v.union(v.literal("deposit"), v.literal("final_payment")),
+    metadata: v.optional(v.any()),
+  },
+  handler: async (_ctx, args) => {
+    return await createPaymentIntentImpl(args);
+  },
+});
+
 // Create a Payment Intent for deposit or final payment
 export const createPaymentIntent = action({
   args: {
@@ -896,30 +1015,19 @@ export const createPaymentIntent = action({
     metadata: v.optional(v.any()),
   },
   handler: async (ctx, args) => {
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) {
-      throw new Error("STRIPE_SECRET_KEY environment variable is not set");
+    const userId = await getUserIdFromIdentity(ctx);
+    if (!userId) {
+      throw new Error("Not authenticated");
     }
-
-    // Convert amount to cents
-    const amountInCents = Math.round(args.amount * 100);
-
-    const paymentIntent = await stripeApiCall("payment_intents", {
-      method: "POST",
-      body: new URLSearchParams({
-        amount: amountInCents.toString(),
-        currency: args.currency,
-        customer: args.customerId,
-        metadata: JSON.stringify({
-          invoiceId: args.invoiceId,
-          type: args.paymentType,
-          ...args.metadata,
-        }),
-        automatic_payment_methods: JSON.stringify({ enabled: true }),
-      }),
+    const invoice = await ctx.runQuery(internal.invoices.getByIdInternal, {
+      invoiceId: args.invoiceId,
     });
+    if (!invoice) {
+      throw new Error("Invoice not found");
+    }
+    await requireInvoicePaymentAccess(ctx, invoice, userId);
 
-    return paymentIntent;
+    return await createPaymentIntentImpl(args);
   },
 });
 
@@ -930,18 +1038,23 @@ export const confirmPaymentIntent = action({
     paymentMethodId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) {
-      throw new Error("STRIPE_SECRET_KEY environment variable is not set");
+    const userId = await getUserIdFromIdentity(ctx);
+    if (!userId) {
+      throw new Error("Not authenticated");
     }
+    const existing = await stripeApiCall(
+      `payment_intents/${encodeURIComponent(args.paymentIntentId)}`,
+      { method: "GET" },
+    );
+    await requirePaymentIntentAccess(ctx, existing, userId);
 
-    const params: any = {};
+    const params: Record<string, string> = {};
     if (args.paymentMethodId) {
       params.payment_method = args.paymentMethodId;
     }
 
     const paymentIntent = await stripeApiCall(
-      `payment_intents/${args.paymentIntentId}/confirm`,
+      `payment_intents/${encodeURIComponent(args.paymentIntentId)}/confirm`,
       {
         method: "POST",
         body: new URLSearchParams(params),
@@ -958,17 +1071,18 @@ export const getPaymentIntent = action({
     paymentIntentId: v.string(),
   },
   handler: async (ctx, args) => {
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) {
-      throw new Error("STRIPE_SECRET_KEY environment variable is not set");
+    const userId = await getUserIdFromIdentity(ctx);
+    if (!userId) {
+      throw new Error("Not authenticated");
     }
 
     const paymentIntent = await stripeApiCall(
-      `payment_intents/${args.paymentIntentId}`,
+      `payment_intents/${encodeURIComponent(args.paymentIntentId)}`,
       {
         method: "GET",
       },
     );
+    await requirePaymentIntentAccess(ctx, paymentIntent, userId);
 
     return paymentIntent;
   },
@@ -1146,6 +1260,11 @@ export const setDefaultPaymentMethod = mutation({
   handler: async (ctx, args) => {
     const userId = await getUserIdFromIdentity(ctx);
     if (!userId) throw new Error("Not authenticated");
+
+    const targetPaymentMethod = await ctx.db.get(args.paymentMethodId);
+    if (!targetPaymentMethod || targetPaymentMethod.userId !== userId) {
+      throw new Error("Payment method not found");
+    }
 
     // First, unset all default payment methods for this user
     const userPaymentMethods = await ctx.db
@@ -1394,9 +1513,8 @@ export const createCheckoutSession = action({
 
     const user = await getUserRecordOrThrow(ctx, userId);
 
-    // Create Stripe checkout session
+    // Create Stripe checkout session (omit payment_method_types so Stripe dynamic payment methods apply)
     const sessionData = new URLSearchParams({
-      "payment_method_types[0]": "card",
       "line_items[0][price_data][currency]": "usd",
       "line_items[0][price_data][product_data][name]": `Invoice ${invoice.invoiceNumber}`,
       "line_items[0][price_data][product_data][description]":
@@ -1408,10 +1526,17 @@ export const createCheckoutSession = action({
       mode: "payment",
       success_url: args.successUrl,
       cancel_url: args.cancelUrl,
-      customer_email: user.email ?? "",
       "metadata[invoiceId]": args.invoiceId.toString(),
       "metadata[userId]": userId.toString(),
+      "metadata[type]": "balance",
+      "payment_intent_data[metadata][invoiceId]": args.invoiceId.toString(),
+      "payment_intent_data[metadata][type]": "balance",
     });
+    if (user.stripeCustomerId) {
+      sessionData.set("customer", user.stripeCustomerId);
+    } else if (user.email) {
+      sessionData.set("customer_email", user.email);
+    }
 
     const session = await stripeApiCall("checkout/sessions", {
       method: "POST",
@@ -2188,19 +2313,22 @@ async function resolveStripeCouponForCode(
       { method: "GET" },
     );
     const promo = (promoResponse.data || [])[0];
-    if (promo?.coupon) {
+    const promoCoupon = extractStripePromotionCodeCoupon(promo);
+    if (promoCoupon) {
       assertPromotionCodeRedeemable(promo, orderTotal);
       const couponId =
-        typeof promo.coupon === "string" ? promo.coupon : promo.coupon.id;
+        typeof promoCoupon === "string"
+          ? promoCoupon
+          : String(promoCoupon.id ?? "");
       const stripeCoupon =
-        typeof promo.coupon === "string"
+        typeof promoCoupon === "string"
           ? await stripeApiCall(`coupons/${encodeURIComponent(couponId)}`, {
               method: "GET",
             })
-          : promo.coupon;
+          : promoCoupon;
       assertStripeCouponRedeemable(stripeCoupon);
       const discount = getDiscountFromStripeCoupon(stripeCoupon);
-      return { couponId, ...discount };
+      return { couponId: String(stripeCoupon.id ?? couponId), ...discount };
     }
   } catch (error) {
     if (error instanceof ConvexError) {
@@ -2279,9 +2407,9 @@ export const validateBookingPromoCode = action({
 // === Legacy Webhook Handler ===
 //
 // Production Stripe webhooks are handled in convex/http.ts via registerRoutes(...)
-// from @convex-dev/stripe. This action is retained for compatibility with older
-// tests and manual replay flows only.
-export const handleWebhook = action({
+// from @convex-dev/stripe (which verifies Stripe signatures). Kept internal-only
+// for older unit tests and operator replay flows.
+export const handleWebhook = internalAction({
   args: {
     body: v.string(),
     signature: v.string(),

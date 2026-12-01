@@ -12,6 +12,43 @@ import { internal, api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getSubscriptionPlanPriceForVehicle } from "./lib/subscriptionPricing";
 import { computeNextDate } from "./lib/subscriptionDates";
+import { stripeApiCall } from "./lib/stripeApi";
+
+async function ensureStripeSubscriptionProductId(
+  ctx: any,
+  sub: Doc<"subscriptions">,
+  fallbackName: string,
+  fallbackDescription?: string,
+): Promise<string> {
+  const candidateServiceIds = [
+    ...(sub.planServiceId ? [sub.planServiceId] : []),
+    ...sub.serviceIds,
+  ];
+  for (const serviceId of candidateServiceIds) {
+    const service = await ctx.runQuery(internal.services.getServiceById, {
+      serviceId,
+    });
+    if (service?.stripeProductId) {
+      return service.stripeProductId;
+    }
+  }
+
+  const productParams = new URLSearchParams({
+    name: fallbackName,
+    "metadata[subscriptionId]": String(sub._id),
+  });
+  if (fallbackDescription) {
+    productParams.set("description", fallbackDescription);
+  }
+  const product = await stripeApiCall("products", {
+    method: "POST",
+    body: productParams,
+  });
+  if (!product?.id) {
+    throw new Error("Stripe did not return a product for subscription");
+  }
+  return product.id as string;
+}
 
 // --- Helpers ---
 
@@ -793,27 +830,28 @@ export const createCheckoutSession = internalAction({
         userId: sub.userId,
       }));
 
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) throw new Error("STRIPE_SECRET_KEY not set");
-
     if (sub.stripeCheckoutSessionId) {
-      const existingResponse = await fetch(
-        `https://api.stripe.com/v1/checkout/sessions/${sub.stripeCheckoutSessionId}`,
-        {
-          headers: { Authorization: `Bearer ${stripeSecretKey}` },
-        },
-      );
-      if (existingResponse.ok) {
-        const existingSession = await existingResponse.json();
-        if (existingSession.status === "complete") {
+      try {
+        const existingSession = await stripeApiCall(
+          `checkout/sessions/${encodeURIComponent(sub.stripeCheckoutSessionId)}`,
+          { method: "GET" },
+        );
+        if (existingSession?.status === "complete") {
           throw new Error("This subscription checkout has already been completed");
         }
-        if (existingSession.status === "open" && existingSession.url) {
+        if (existingSession?.status === "open" && existingSession.url) {
           await ctx.runAction(internal.subscriptions.sendCheckoutLink, {
             subscriptionId: args.subscriptionId,
             checkoutUrl: existingSession.url,
           });
           return existingSession.url as string;
+        }
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message === "This subscription checkout has already been completed"
+        ) {
+          throw error;
         }
       }
     }
@@ -876,7 +914,6 @@ export const createCheckoutSession = internalAction({
     const body = new URLSearchParams({
       mode: "subscription",
       customer: stripeCustomerId,
-      "payment_method_types[0]": "card",
       "line_items[0][quantity]": "1",
       "line_items[0][price_data][currency]": "usd",
       "line_items[0][price_data][unit_amount]": Math.round(
@@ -900,24 +937,10 @@ export const createCheckoutSession = internalAction({
       );
     }
 
-    const response = await fetch(
-      "https://api.stripe.com/v1/checkout/sessions",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${stripeSecretKey}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body,
-      },
-    );
-
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`Stripe checkout session failed: ${response.status} ${errText}`);
-    }
-
-    const session = await response.json();
+    const session = await stripeApiCall("checkout/sessions", {
+      method: "POST",
+      body,
+    });
     if (!session.id || !session.url) {
       throw new Error("Stripe did not return a checkout session");
     }
@@ -953,28 +976,29 @@ export const completeSetup = internalAction({
     const user = await ctx.runQuery(internal.users.getByIdInternal, {
       userId: sub.userId,
     });
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!user?.stripeCustomerId || !stripeSecretKey) {
-      throw new Error("Stripe customer or secret key is missing");
+    if (!user?.stripeCustomerId) {
+      throw new Error("Stripe customer is missing");
     }
 
-    const setupResponse = await fetch(
-      `https://api.stripe.com/v1/setup_intents/${args.setupIntentId}`,
-      { headers: { Authorization: `Bearer ${stripeSecretKey}` } },
+    const setupIntent = await stripeApiCall(
+      `setup_intents/${encodeURIComponent(args.setupIntentId)}`,
+      { method: "GET" },
     );
-    if (!setupResponse.ok) {
-      throw new Error(`Stripe setup intent lookup failed: ${setupResponse.status}`);
-    }
-    const setupIntent = await setupResponse.json();
     const paymentMethodId = setupIntent.payment_method as string | undefined;
     if (!paymentMethodId) throw new Error("Stripe did not return a payment method");
 
+    const stripeProductId = await ensureStripeSubscriptionProductId(
+      ctx,
+      sub,
+      "River City MD Subscription",
+    );
+
     const body = new URLSearchParams({
       customer: user.stripeCustomerId,
-      "default_payment_method": paymentMethodId,
+      default_payment_method: paymentMethodId,
       "metadata[subscriptionId]": args.subscriptionId,
       "items[0][price_data][currency]": "usd",
-      "items[0][price_data][product_data][name]": "River City MD subscription",
+      "items[0][price_data][product]": stripeProductId,
       "items[0][price_data][unit_amount]": Math.round(sub.totalPrice * 100).toString(),
       "items[0][quantity]": "1",
       collection_method: "charge_automatically",
@@ -994,18 +1018,10 @@ export const completeSetup = internalAction({
       }
     }
 
-    const response = await fetch("https://api.stripe.com/v1/subscriptions", {
+    const stripeSubscription = await stripeApiCall("subscriptions", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${stripeSecretKey}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
       body,
     });
-    if (!response.ok) {
-      throw new Error(`Stripe subscription creation failed: ${response.status} ${await response.text()}`);
-    }
-    const stripeSubscription = await response.json();
     await ctx.runMutation(internal.subscriptions.activate, {
       subscriptionId: args.subscriptionId,
       stripeSubscriptionId: stripeSubscription.id,
@@ -1042,60 +1058,62 @@ export const createStripeSubscriptionFromBooking = internalAction({
     });
     if (!user) throw new Error("User not found");
 
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) throw new Error("STRIPE_SECRET_KEY not set");
-
     const stripeCustomerId =
       user.stripeCustomerId ||
       (await ctx.runAction(internal.users.ensureStripeCustomer, {
         userId: sub.userId,
       }));
 
-    const paymentMethodsResponse = await fetch(
-      `https://api.stripe.com/v1/customers/${stripeCustomerId}/payment_methods?type=card&limit=1`,
-      {
-        headers: { Authorization: `Bearer ${stripeSecretKey}` },
-      },
-    );
-    if (!paymentMethodsResponse.ok) {
-      const errText = await paymentMethodsResponse.text();
-      throw new Error(
-        `Stripe payment method lookup failed: ${paymentMethodsResponse.status} ${errText}`,
+    // Prefer any saved payment method on the customer (cards, Link, wallets, etc.).
+    let paymentMethodId: string | undefined;
+    try {
+      const customer = await stripeApiCall(
+        `customers/${encodeURIComponent(stripeCustomerId)}`,
+        { method: "GET" },
       );
-    }
-    const paymentMethods = await paymentMethodsResponse.json();
-    const paymentMethodId = paymentMethods?.data?.[0]?.id as string | undefined;
-    if (!paymentMethodId) {
-      throw new Error("No saved card found for this membership.");
+      const defaultPm = customer?.invoice_settings?.default_payment_method;
+      if (typeof defaultPm === "string" && defaultPm) {
+        paymentMethodId = defaultPm;
+      } else if (defaultPm && typeof defaultPm === "object" && typeof defaultPm.id === "string") {
+        paymentMethodId = defaultPm.id;
+      }
+    } catch {
+      // Fall through to customer payment_methods lookup.
     }
 
-    const defaultPaymentMethodResponse = await fetch(
-      `https://api.stripe.com/v1/customers/${stripeCustomerId}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${stripeSecretKey}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({
-          "invoice_settings[default_payment_method]": paymentMethodId,
-        }),
-      },
-    );
-    if (!defaultPaymentMethodResponse.ok) {
-      const errText = await defaultPaymentMethodResponse.text();
-      throw new Error(
-        `Stripe default payment method update failed: ${defaultPaymentMethodResponse.status} ${errText}`,
+    if (!paymentMethodId) {
+      const paymentMethods = await stripeApiCall(
+        `customers/${encodeURIComponent(stripeCustomerId)}/payment_methods?limit=1`,
+        { method: "GET" },
       );
+      paymentMethodId = paymentMethods?.data?.[0]?.id as string | undefined;
     }
+    if (!paymentMethodId) {
+      throw new Error("No saved payment method found for this membership.");
+    }
+
+    await stripeApiCall(`customers/${encodeURIComponent(stripeCustomerId)}`, {
+      method: "POST",
+      body: new URLSearchParams({
+        "invoice_settings[default_payment_method]": paymentMethodId,
+      }),
+    });
+
+    const stripeProductId = await ensureStripeSubscriptionProductId(
+      ctx,
+      sub,
+      "River City MD Membership",
+      `${sub.frequency === "monthly" ? "Monthly" : "Biweekly"} membership`,
+    );
 
     const nextDate =
       sub.nextScheduledDate ||
       sub.startDate ||
       new Date().toISOString().split("T")[0];
     const trialEnd = Math.floor(
-      new Date(`${nextDate}T12:00:00`).getTime() / 1000,
+      new Date(`${nextDate}T12:00:00Z`).getTime() / 1000,
     );
+    const nowSeconds = Math.floor(Date.now() / 1000);
 
     const body = new URLSearchParams({
       customer: stripeCustomerId,
@@ -1105,14 +1123,13 @@ export const createStripeSubscriptionFromBooking = internalAction({
       "items[0][price_data][unit_amount]": Math.round(
         sub.totalPrice * 100,
       ).toString(),
-      "items[0][price_data][product_data][name]":
-        "River City MD Membership",
-      "items[0][price_data][product_data][description]":
-        `${sub.frequency === "monthly" ? "Monthly" : "Biweekly"} membership`,
-      trial_end: trialEnd.toString(),
+      "items[0][price_data][product]": stripeProductId,
       "metadata[subscriptionId]": args.subscriptionId,
       "metadata[source]": "booking_membership",
     });
+    if (!Number.isNaN(trialEnd) && trialEnd > nowSeconds + 60) {
+      body.set("trial_end", trialEnd.toString());
+    }
     if (sub.frequency === "monthly") {
       body.set("items[0][price_data][recurring][interval]", "month");
     } else {
@@ -1123,22 +1140,10 @@ export const createStripeSubscriptionFromBooking = internalAction({
       );
     }
 
-    const response = await fetch("https://api.stripe.com/v1/subscriptions", {
+    const stripeSubscription = await stripeApiCall("subscriptions", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${stripeSecretKey}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
       body,
     });
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(
-        `Stripe subscription creation failed: ${response.status} ${errText}`,
-      );
-    }
-
-    const stripeSubscription = await response.json();
     if (!stripeSubscription?.id) {
       throw new Error("Stripe did not return a subscription");
     }
@@ -1206,23 +1211,18 @@ export const resendCheckoutLink = action({
 export const expireCheckoutSession = internalAction({
   args: { checkoutSessionId: v.string() },
   handler: async (_ctx, args) => {
-    const secret = process.env.STRIPE_SECRET_KEY;
-    if (!secret || !args.checkoutSessionId.trim()) return;
+    if (!process.env.STRIPE_SECRET_KEY || !args.checkoutSessionId.trim()) return;
 
-    const response = await fetch(
-      `https://api.stripe.com/v1/checkout/sessions/${args.checkoutSessionId}/expire`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${secret}`,
-          "Content-Type": "application/x-www-form-urlencoded",
+    try {
+      await stripeApiCall(
+        `checkout/sessions/${encodeURIComponent(args.checkoutSessionId)}/expire`,
+        {
+          method: "POST",
+          body: new URLSearchParams(),
         },
-        body: new URLSearchParams(),
-      },
-    );
-    if (!response.ok) {
-      const body = await response.text();
-      const message = body.toLowerCase();
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message.toLowerCase() : "";
       if (
         !message.includes("already expired") &&
         !message.includes("already completed") &&
@@ -1230,7 +1230,7 @@ export const expireCheckoutSession = internalAction({
         !message.includes("status of `complete`") &&
         !message.includes("status in [\"open\"]")
       ) {
-        throw new Error(`Stripe checkout expiration failed: ${response.status} ${body}`);
+        throw error;
       }
     }
   },
@@ -1531,19 +1531,14 @@ export const insertInvoice = internalMutation({
 export const pauseStripeSubscription = internalAction({
   args: { stripeSubscriptionId: v.string() },
   handler: async (_ctx, args) => {
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) return;
+    if (!process.env.STRIPE_SECRET_KEY) return;
 
-    await fetch(
-      `https://api.stripe.com/v1/subscriptions/${args.stripeSubscriptionId}`,
+    await stripeApiCall(
+      `subscriptions/${encodeURIComponent(args.stripeSubscriptionId)}`,
       {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${stripeSecretKey}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
         body: new URLSearchParams({
-          cancel_at_period_end: "true",
+          "pause_collection[behavior]": "void",
         }),
       },
     );
@@ -1553,18 +1548,14 @@ export const pauseStripeSubscription = internalAction({
 export const resumeStripeSubscription = internalAction({
   args: { stripeSubscriptionId: v.string() },
   handler: async (_ctx, args) => {
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) return;
+    if (!process.env.STRIPE_SECRET_KEY) return;
 
-    await fetch(
-      `https://api.stripe.com/v1/subscriptions/${args.stripeSubscriptionId}`,
+    await stripeApiCall(
+      `subscriptions/${encodeURIComponent(args.stripeSubscriptionId)}`,
       {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${stripeSecretKey}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
         body: new URLSearchParams({
+          pause_collection: "",
           cancel_at_period_end: "false",
         }),
       },
@@ -1575,16 +1566,12 @@ export const resumeStripeSubscription = internalAction({
 export const cancelStripeSubscription = internalAction({
   args: { stripeSubscriptionId: v.string() },
   handler: async (_ctx, args) => {
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) return;
+    if (!process.env.STRIPE_SECRET_KEY) return;
 
-    await fetch(
-      `https://api.stripe.com/v1/subscriptions/${args.stripeSubscriptionId}`,
+    await stripeApiCall(
+      `subscriptions/${encodeURIComponent(args.stripeSubscriptionId)}`,
       {
         method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${stripeSecretKey}`,
-        },
       },
     );
   },
@@ -1604,32 +1591,16 @@ export const createCustomerPortalSession = action({
       user.stripeCustomerId ||
       (await ctx.runAction(internal.users.ensureStripeCustomer, { userId }));
 
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) throw new Error("STRIPE_SECRET_KEY not set");
-
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.CONVEX_SITE_URL || "";
 
-    const portalResponse = await fetch(
-      "https://api.stripe.com/v1/billing_portal/sessions",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${stripeSecretKey}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({
-          customer: stripeCustomerId,
-          return_url: `${appUrl}/dashboard/subscriptions`,
-        }),
-      },
-    );
+    const session = await stripeApiCall("billing_portal/sessions", {
+      method: "POST",
+      body: new URLSearchParams({
+        customer: stripeCustomerId,
+        return_url: `${appUrl}/dashboard/subscriptions`,
+      }),
+    });
 
-    if (!portalResponse.ok) {
-      const errText = await portalResponse.text();
-      throw new Error(`Stripe portal session failed: ${portalResponse.status} ${errText}`);
-    }
-
-    const session = await portalResponse.json();
     return session.url as string;
   },
 });

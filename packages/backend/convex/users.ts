@@ -21,6 +21,7 @@ import {
   getInvoiceDueDateFromDateKey,
   REMAINING_BALANCE_DUE_DAYS,
 } from "./lib/invoices";
+import { STRIPE_API_VERSION } from "./lib/stripeApi";
 import {
   DEFAULT_USER_NOTIFICATION_PREFERENCES,
   normalizeUserNotificationPreferences,
@@ -1962,6 +1963,8 @@ export const createUserAppointmentInvoice = action({
     stripeInvoiceUrl: string;
     invoiceNumber: string;
   }> => {
+    await requireAdmin(ctx);
+
     const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
     if (!stripeSecretKey) {
       throw new Error("STRIPE_SECRET_KEY environment variable is not set");
@@ -2055,6 +2058,7 @@ export const createUserAppointmentInvoice = action({
         headers: {
           Authorization: `Bearer ${stripeSecretKey}`,
           "Content-Type": "application/x-www-form-urlencoded",
+          "Stripe-Version": STRIPE_API_VERSION,
         },
         body: new URLSearchParams({
           customer: stripeCustomerId!,
@@ -2084,11 +2088,12 @@ export const createUserAppointmentInvoice = action({
             headers: {
               Authorization: `Bearer ${stripeSecretKey}`,
               "Content-Type": "application/x-www-form-urlencoded",
+              "Stripe-Version": STRIPE_API_VERSION,
             },
             body: new URLSearchParams({
               customer: stripeCustomerId!,
               invoice: stripeInvoice.id,
-              price: stripePriceId,
+              "pricing[price]": stripePriceId,
               quantity: args.vehicles.length.toString(),
             }),
           },
