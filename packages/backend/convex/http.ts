@@ -9,6 +9,7 @@ import { registerRoutes } from "@convex-dev/stripe";
 import type Stripe from "stripe";
 import type { Id } from "./_generated/dataModel";
 import { formatTime12h } from "./lib/time";
+import { extractStripeInvoiceSubscriptionId } from "./lib/stripeApi";
 import {
   getDefaultAdminEmailRecipients,
   getDefaultAdminSmsRecipients,
@@ -176,6 +177,266 @@ async function fulfillBookingDraftCheckout(
   });
 }
 
+async function fulfillInvoiceCheckout(
+  ctx: any,
+  event: Stripe.Event,
+  session: Stripe.Checkout.Session,
+) {
+  const invoiceIdString = session.metadata?.invoiceId;
+  if (!invoiceIdString) return;
+
+  const paymentType = session.metadata?.type; // "deposit" | "full" | "balance" | undefined
+  if (
+    paymentType !== "deposit" &&
+    paymentType !== "full" &&
+    paymentType !== "balance" &&
+    paymentType !== undefined
+  ) {
+    return;
+  }
+
+  if (
+    session.payment_status !== "paid" &&
+    session.payment_status !== "no_payment_required"
+  ) {
+    console.info(
+      `[stripe-webhook] eventId=${event.id} eventType=${event.type} action=invoice_checkout_pending_payment sessionId=${session.id} invoiceId=${invoiceIdString} paymentStatus=${session.payment_status}`,
+    );
+    return;
+  }
+
+  const invoiceId = invoiceIdString as Id<"invoices">;
+  console.log(
+    `[stripe-webhook] eventId=${event.id} eventType=${event.type} action=checkout_completed sessionId=${session.id} invoiceId=${invoiceId} paymentType=${paymentType ?? "invoice"}`,
+  );
+  const invoice = await ctx.runQuery(internal.invoices.getByIdInternal, {
+    invoiceId,
+  });
+
+  if (!invoice) {
+    console.warn(
+      `[stripe-webhook] eventId=${event.id} eventType=${event.type} action=invoice_not_found invoiceId=${invoiceId} sessionId=${session.id}`,
+    );
+    await recordWebhookEvent(ctx, {
+      source: "stripe",
+      level: "warn",
+      eventType: event.type,
+      eventId: event.id,
+      message:
+        "Stripe checkout completed event referenced an invoice that does not exist",
+      stripeObjectId:
+        typeof session.payment_intent === "string"
+          ? session.payment_intent
+          : undefined,
+      checkoutSessionId: session.id,
+      invoiceId,
+    });
+    return;
+  }
+
+  const appointment = await ctx.runQuery(internal.appointments.getByIdInternal, {
+    appointmentId: invoice.appointmentId,
+  });
+
+  if (appointment) {
+    const user = await ctx.runQuery(internal.users.getByIdInternal, {
+      userId: appointment.userId,
+    });
+
+    if (user && !user.clerkUserId) {
+      console.log(
+        `[stripe-webhook] eventId=${event.id} eventType=${event.type} action=guest_checkout_recorded sessionId=${session.id} invoiceId=${invoiceId} appointmentId=${invoice.appointmentId} userId=${user._id}`,
+      );
+      await recordWebhookEvent(ctx, {
+        source: "stripe",
+        level: "info",
+        eventType: event.type,
+        eventId: event.id,
+        message: "Guest checkout recorded without sending a Clerk invitation",
+        checkoutSessionId: session.id,
+        invoiceId,
+        appointmentId: invoice.appointmentId,
+        userId: user._id,
+        actionResult: "skipped",
+        details: user.email,
+      });
+    } else if (!user) {
+      console.warn(
+        `[stripe-webhook] eventId=${event.id} eventType=${event.type} action=guest_account_sync_missing_user sessionId=${session.id} invoiceId=${invoiceId} appointmentId=${invoice.appointmentId}`,
+      );
+      await recordWebhookEvent(ctx, {
+        source: "stripe",
+        level: "warn",
+        eventType: event.type,
+        eventId: event.id,
+        message:
+          "Stripe checkout completed event referenced a user that does not exist",
+        checkoutSessionId: session.id,
+        invoiceId,
+        appointmentId: invoice.appointmentId,
+      });
+    } else {
+      await recordWebhookEvent(ctx, {
+        source: "stripe",
+        level: "info",
+        eventType: event.type,
+        eventId: event.id,
+        message:
+          "Authenticated checkout completed with an existing Clerk-linked user",
+        checkoutSessionId: session.id,
+        invoiceId,
+        appointmentId: invoice.appointmentId,
+        userId: user._id,
+        clerkUserId: user.clerkUserId,
+      });
+    }
+  } else {
+    await recordWebhookEvent(ctx, {
+      source: "stripe",
+      level: "warn",
+      eventType: event.type,
+      eventId: event.id,
+      message:
+        "Stripe checkout completed event referenced an appointment that does not exist",
+      checkoutSessionId: session.id,
+      invoiceId,
+      appointmentId: invoice.appointmentId,
+    });
+  }
+
+  const paymentIntentId =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : undefined;
+
+  if (paymentType === "balance" || paymentType === undefined) {
+    if (invoice.status === "paid") {
+      console.log(
+        `[stripe-webhook] invoice payment already processed invoiceId=${invoiceId}`,
+      );
+      return;
+    }
+
+    const today = new Date().toISOString().split("T")[0];
+    if (paymentIntentId) {
+      await ctx.runMutation(internal.invoices.updateFinalPaymentInternal, {
+        invoiceId,
+        finalPaymentIntentId: paymentIntentId,
+      });
+    }
+    await ctx.runMutation(internal.invoices.updateStatusInternal, {
+      invoiceId,
+      status: "paid",
+      paidDate: today,
+    });
+
+    if (appointment) {
+      const paidUser = await ctx.runQuery(internal.users.getByIdInternal, {
+        userId: appointment.userId,
+      });
+      if (paidUser) {
+        await ctx.runMutation(internal.users.updateStats, {
+          userId: appointment.userId,
+          timesServiced: (paidUser.timesServiced || 0) + 1,
+          totalSpent: (paidUser.totalSpent || 0) + invoice.total,
+        });
+      }
+    }
+    return;
+  }
+
+  if (paymentType === "full") {
+    if (invoice.status === "paid") {
+      console.log(
+        `[stripe-webhook] full payment already processed invoiceId=${invoiceId}`,
+      );
+      return;
+    }
+
+    const today = new Date().toISOString().split("T")[0];
+
+    await ctx.runMutation(internal.invoices.updateStatusInternal, {
+      invoiceId,
+      status: "paid",
+      paidDate: today,
+    });
+
+    await ctx.runMutation(internal.invoices.updateDepositStatusInternal, {
+      invoiceId,
+      depositPaid: true,
+      depositPaymentIntentId: paymentIntentId,
+    });
+
+    console.log(
+      `[stripe-webhook] full payment captured invoiceId=${invoiceId} paymentIntentId=${paymentIntentId || "none"}`,
+    );
+
+    await ctx.scheduler.runAfter(0, internal.notifications.queueBookingReceived, {
+      appointmentId: invoice.appointmentId,
+      invoiceId,
+      transition:
+        event.type === "checkout.session.async_payment_succeeded"
+          ? "checkout.session.async_payment_succeeded:full"
+          : "checkout.session.completed:full",
+    });
+
+    if (appointment) {
+      const paidUser = await ctx.runQuery(internal.users.getByIdInternal, {
+        userId: appointment.userId,
+      });
+      if (paidUser) {
+        await ctx.runMutation(internal.users.updateStats, {
+          userId: appointment.userId,
+          timesServiced: (paidUser.timesServiced || 0) + 1,
+          totalSpent: (paidUser.totalSpent || 0) + invoice.total,
+        });
+      }
+    }
+
+    await notifyAdminDepositPaid(ctx, {
+      appointmentId: invoice.appointmentId,
+      invoiceId,
+    });
+    return;
+  }
+
+  // Deposit payment flow
+  if (invoice.depositPaid) {
+    console.log(
+      `[stripe-webhook] deposit already marked paid invoiceId=${invoiceId}`,
+    );
+    return;
+  }
+
+  await ctx.runMutation(internal.invoices.updateDepositStatusInternal, {
+    invoiceId,
+    depositPaid: true,
+    depositPaymentIntentId: paymentIntentId,
+    status: "draft", // Will be updated to "sent" after Stripe invoice is created
+  });
+  console.log(
+    `[stripe-webhook] deposit captured invoiceId=${invoiceId} paymentIntentId=${paymentIntentId || "none"}`,
+  );
+
+  await ctx.scheduler.runAfter(0, internal.notifications.queueBookingReceived, {
+    appointmentId: invoice.appointmentId,
+    invoiceId,
+    transition:
+      event.type === "checkout.session.async_payment_succeeded"
+        ? "checkout.session.async_payment_succeeded:deposit"
+        : "checkout.session.completed:deposit",
+  });
+
+  console.log(
+    `[stripe-webhook] deposit paid, appointment stays pending for admin review appointmentId=${invoice.appointmentId}`,
+  );
+
+  await notifyAdminDepositPaid(ctx, {
+    appointmentId: invoice.appointmentId,
+    invoiceId,
+  });
+}
+
 registerTwilioRoutes(http);
 
 // Register Stripe component webhook handler (handles data sync to component tables)
@@ -235,7 +496,46 @@ registerRoutes(http, components.stripe, {
         });
         return;
       }
-      await fulfillBookingDraftCheckout(ctx, event, session);
+      if (session.metadata?.draftId) {
+        await fulfillBookingDraftCheckout(ctx, event, session);
+        return;
+      }
+      await fulfillInvoiceCheckout(ctx, event, session);
+    },
+
+    "checkout.session.async_payment_failed": async (
+      ctx,
+      event: Stripe.CheckoutSessionAsyncPaymentFailedEvent,
+    ) => {
+      const session = event.data.object;
+      await recordWebhookEvent(ctx, {
+        source: "stripe",
+        level: "warn",
+        eventType: event.type,
+        eventId: event.id,
+        message: "Stripe asynchronous checkout payment failed",
+        stripeObjectId:
+          typeof session.payment_intent === "string"
+            ? session.payment_intent
+            : undefined,
+        checkoutSessionId: session.id,
+        invoiceId: session.metadata?.invoiceId as Id<"invoices"> | undefined,
+        actionResult: "failed",
+      });
+      if (session.metadata?.invoiceId) {
+        const invoice = await ctx.runQuery(internal.invoices.getByIdInternal, {
+          invoiceId: session.metadata.invoiceId as Id<"invoices">,
+        });
+        if (invoice) {
+          await ctx.runMutation(internal.notifications.queuePaymentFailed, {
+            appointmentId: invoice.appointmentId,
+            invoiceId: invoice._id,
+            userId: invoice.userId,
+            failureReason: "Asynchronous Stripe checkout payment failed",
+            transition: "checkout.session.async_payment_failed",
+          });
+        }
+      }
     },
 
     // Handle deposit payment completion
@@ -294,221 +594,7 @@ registerRoutes(http, components.stripe, {
         return;
       }
 
-      const invoiceIdString = session.metadata?.invoiceId;
-      const paymentType = session.metadata?.type; // "deposit", "full", or undefined
-
-      if (invoiceIdString && (paymentType === "deposit" || paymentType === "full")) {
-        const invoiceId = invoiceIdString as Id<"invoices">;
-        console.log(
-          `[stripe-webhook] eventId=${event.id} eventType=${event.type} action=checkout_completed sessionId=${session.id} invoiceId=${invoiceId} paymentType=${paymentType}`,
-        );
-        const invoice = await ctx.runQuery(
-          internal.invoices.getByIdInternal,
-          {
-            invoiceId,
-          },
-        );
-
-        if (!invoice) {
-          console.warn(
-            `[stripe-webhook] eventId=${event.id} eventType=${event.type} action=invoice_not_found invoiceId=${invoiceId} sessionId=${session.id}`,
-          );
-          await recordWebhookEvent(ctx, {
-            source: "stripe",
-            level: "warn",
-            eventType: event.type,
-            eventId: event.id,
-            message: "Stripe checkout completed event referenced an invoice that does not exist",
-            stripeObjectId: session.payment_intent as string | undefined,
-            checkoutSessionId: session.id,
-            invoiceId,
-          });
-          return;
-        }
-
-        // Get the appointment and user to log guest bookings for reconciliation.
-        const appointment = await ctx.runQuery(
-            internal.appointments.getByIdInternal,
-            { appointmentId: invoice.appointmentId }
-        );
-
-        if (appointment) {
-            const user = await ctx.runQuery(internal.users.getByIdInternal, {
-                userId: appointment.userId,
-            });
-
-            if (user && !user.clerkUserId) {
-                console.log(
-                  `[stripe-webhook] eventId=${event.id} eventType=${event.type} action=guest_checkout_recorded sessionId=${session.id} invoiceId=${invoiceId} appointmentId=${invoice.appointmentId} userId=${user._id}`,
-                );
-                await recordWebhookEvent(ctx, {
-                  source: "stripe",
-                  level: "info",
-                  eventType: event.type,
-                  eventId: event.id,
-                  message:
-                    "Guest checkout recorded without sending a Clerk invitation",
-                  checkoutSessionId: session.id,
-                  invoiceId,
-                  appointmentId: invoice.appointmentId,
-                  userId: user._id,
-                  actionResult: "skipped",
-                  details: user.email,
-                });
-            } else if (!user) {
-                console.warn(
-                  `[stripe-webhook] eventId=${event.id} eventType=${event.type} action=guest_account_sync_missing_user sessionId=${session.id} invoiceId=${invoiceId} appointmentId=${invoice.appointmentId}`,
-                );
-                await recordWebhookEvent(ctx, {
-                  source: "stripe",
-                  level: "warn",
-                  eventType: event.type,
-                  eventId: event.id,
-                  message: "Stripe checkout completed event referenced a user that does not exist",
-                  checkoutSessionId: session.id,
-                  invoiceId,
-                  appointmentId: invoice.appointmentId,
-                });
-            } else {
-                await recordWebhookEvent(ctx, {
-                  source: "stripe",
-                  level: "info",
-                  eventType: event.type,
-                  eventId: event.id,
-                  message: "Authenticated checkout completed with an existing Clerk-linked user",
-                  checkoutSessionId: session.id,
-                  invoiceId,
-                  appointmentId: invoice.appointmentId,
-                  userId: user._id,
-                  clerkUserId: user.clerkUserId,
-                });
-            }
-        } else {
-          await recordWebhookEvent(ctx, {
-            source: "stripe",
-            level: "warn",
-            eventType: event.type,
-            eventId: event.id,
-            message: "Stripe checkout completed event referenced an appointment that does not exist",
-            checkoutSessionId: session.id,
-            invoiceId,
-            appointmentId: invoice.appointmentId,
-          });
-        }
-        if (paymentType === "full") {
-          // Full payment — mark invoice as completely paid
-          if (invoice.status === "paid") {
-            console.log(
-              `[stripe-webhook] full payment already processed invoiceId=${invoiceId}`,
-            );
-            return;
-          }
-
-          const paymentIntentId = session.payment_intent as string | undefined;
-          const today = new Date().toISOString().split("T")[0];
-
-          await ctx.runMutation(
-            internal.invoices.updateStatusInternal,
-            {
-              invoiceId,
-              status: "paid",
-              paidDate: today,
-            },
-          );
-
-          // Also mark deposit as paid and set remaining balance to 0
-          await ctx.runMutation(
-            internal.invoices.updateDepositStatusInternal,
-            {
-              invoiceId,
-              depositPaid: true,
-              depositPaymentIntentId: paymentIntentId,
-            },
-          );
-
-          console.log(
-            `[stripe-webhook] full payment captured invoiceId=${invoiceId} paymentIntentId=${paymentIntentId || "none"}`,
-          );
-
-          await ctx.scheduler.runAfter(
-            0,
-            internal.notifications.queueBookingReceived,
-            {
-              appointmentId: invoice.appointmentId,
-              invoiceId,
-              transition: "checkout.session.completed:full",
-            },
-          );
-
-          // Update user stats immediately since invoice is fully paid
-          if (appointment) {
-            const paidUser = await ctx.runQuery(internal.users.getByIdInternal, {
-              userId: appointment.userId,
-            });
-            if (paidUser) {
-              await ctx.runMutation(internal.users.updateStats, {
-                userId: appointment.userId,
-                timesServiced: (paidUser.timesServiced || 0) + 1,
-                totalSpent: (paidUser.totalSpent || 0) + invoice.total,
-              });
-            }
-          }
-
-          await notifyAdminDepositPaid(ctx, {
-            appointmentId: invoice.appointmentId,
-            invoiceId,
-          });
-        } else {
-          // Deposit payment flow (existing behavior)
-          if (invoice.depositPaid) {
-            console.log(
-              `[stripe-webhook] deposit already marked paid invoiceId=${invoiceId}`,
-            );
-            return;
-          }
-
-          if (invoice && !invoice.depositPaid) {
-            const paymentIntentId = session.payment_intent as
-              | string
-              | undefined;
-
-            // Mark deposit as paid
-            await ctx.runMutation(
-              internal.invoices.updateDepositStatusInternal,
-              {
-                invoiceId,
-                depositPaid: true,
-                depositPaymentIntentId: paymentIntentId,
-                status: "draft", // Will be updated to "sent" after Stripe invoice is created
-              },
-            );
-            console.log(
-              `[stripe-webhook] deposit captured invoiceId=${invoiceId} paymentIntentId=${paymentIntentId || "none"}`,
-            );
-
-            await ctx.scheduler.runAfter(
-              0,
-              internal.notifications.queueBookingReceived,
-              {
-                appointmentId: invoice.appointmentId,
-                invoiceId,
-                transition: "checkout.session.completed:deposit",
-              },
-            );
-
-            // Deposit paid — appointment stays "pending" for admin review.
-            // Admin confirms manually, which triggers Stripe invoice generation.
-            console.log(
-              `[stripe-webhook] deposit paid, appointment stays pending for admin review appointmentId=${invoice.appointmentId}`,
-            );
-
-            await notifyAdminDepositPaid(ctx, {
-              appointmentId: invoice.appointmentId,
-              invoiceId,
-            });
-          }
-        }
-      }
+      await fulfillInvoiceCheckout(ctx, event, session);
     },
 
     "checkout.session.expired": async (
@@ -541,11 +627,18 @@ registerRoutes(http, components.stripe, {
       const invoiceIdString = paymentIntent.metadata?.invoiceId;
       const paymentType = paymentIntent.metadata?.type;
 
-      // Handle deposit and full payments here (final payments are handled via invoice.paid)
-      if (invoiceIdString && (paymentType === "deposit" || paymentType === "full")) {
+      // Handle deposit, full, and remaining-balance/final payments here
+      // (Stripe-hosted invoice payments are handled via invoice.paid)
+      if (
+        invoiceIdString &&
+        (paymentType === "deposit" ||
+          paymentType === "full" ||
+          paymentType === "balance" ||
+          paymentType === "final_payment")
+      ) {
         const invoiceId = invoiceIdString as Id<"invoices">;
         console.log(
-          `[stripe-webhook] deposit payment_intent.succeeded invoiceId=${invoiceId} paymentIntentId=${paymentIntent.id}`,
+          `[stripe-webhook] payment_intent.succeeded invoiceId=${invoiceId} paymentType=${paymentType} paymentIntentId=${paymentIntent.id}`,
         );
         const invoice = await ctx.runQuery(
           internal.invoices.getByIdInternal,
@@ -567,6 +660,42 @@ registerRoutes(http, components.stripe, {
             stripeObjectId: paymentIntent.id,
             invoiceId,
           });
+          return;
+        }
+
+        if (paymentType === "balance" || paymentType === "final_payment") {
+          if (invoice.status === "paid") {
+            console.log(
+              `[stripe-webhook] balance payment already processed invoiceId=${invoiceId}`,
+            );
+            return;
+          }
+          const today = new Date().toISOString().split("T")[0];
+          await ctx.runMutation(internal.invoices.updateFinalPaymentInternal, {
+            invoiceId,
+            finalPaymentIntentId: paymentIntent.id,
+          });
+          await ctx.runMutation(internal.invoices.updateStatusInternal, {
+            invoiceId,
+            status: "paid",
+            paidDate: today,
+          });
+          const appointment = await ctx.runQuery(
+            internal.appointments.getByIdInternal,
+            { appointmentId: invoice.appointmentId },
+          );
+          if (appointment) {
+            const paidUser = await ctx.runQuery(internal.users.getByIdInternal, {
+              userId: appointment.userId,
+            });
+            if (paidUser) {
+              await ctx.runMutation(internal.users.updateStats, {
+                userId: appointment.userId,
+                timesServiced: (paidUser.timesServiced || 0) + 1,
+                totalSpent: (paidUser.totalSpent || 0) + invoice.total,
+              });
+            }
+          }
           return;
         }
 
@@ -680,7 +809,7 @@ registerRoutes(http, components.stripe, {
       // The first subscription invoice (billing_reason "subscription_create")
       // is handled by checkout.session.completed; only cycle invoices book
       // the next appointment.
-      const stripeSubId = (stripeInvoice as any).subscription as string | null;
+      const stripeSubId = extractStripeInvoiceSubscriptionId(stripeInvoice);
       const subscriptionBillingReason = (stripeInvoice as any)
         .billing_reason as string | undefined;
       if (stripeSubId && subscriptionBillingReason !== "subscription_create") {
@@ -747,7 +876,7 @@ registerRoutes(http, components.stripe, {
       const invoice = event.data.object;
 
       // --- Handle subscription payment failure ---
-      const stripeSubId = (invoice as any).subscription as string | null;
+      const stripeSubId = extractStripeInvoiceSubscriptionId(invoice);
       if (stripeSubId) {
         const ourSub = await ctx.runQuery(
           internal.subscriptions.getByStripeSubscriptionId,

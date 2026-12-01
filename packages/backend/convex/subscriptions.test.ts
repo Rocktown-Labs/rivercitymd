@@ -624,4 +624,79 @@ describe("subscriptions", () => {
     expect(sub.location.street).toBe("456 Oak Ave");
     expect(sub.location.zip).toBe("72202");
   });
+
+  test("createCheckoutSession omits hardcoded payment_method_types for dynamic payment methods", async () => {
+    const t = convexTest(schema, modules);
+    const userId = await seedUser(t);
+    const vehicleId = await seedVehicle(t, userId);
+    const serviceId = await seedService(t);
+    await seedAvailability(t, 1);
+    const subId = await seedSubscription(t, {
+      userId,
+      serviceId,
+      vehicleId,
+      adminId: userId,
+      startDate: MONDAY,
+      preferredTime: "09:00",
+    });
+
+    await t.action(internal.subscriptions.createCheckoutSession, {
+      subscriptionId: subId,
+    });
+
+    const sessionCall = fetchCalls.find((c) =>
+      c.url.includes("/v1/checkout/sessions"),
+    );
+    expect(sessionCall).toBeTruthy();
+    expect(String(sessionCall!.body)).not.toContain("payment_method_types");
+  });
+
+  test("createStripeSubscriptionFromBooking sends price_data.product instead of invalid product_data", async () => {
+    const t = convexTest(schema, modules);
+    const userId = await seedUser(t);
+    const vehicleId = await seedVehicle(t, userId);
+    const serviceId = await seedService(t);
+    await t.run(async (ctx: any) => {
+      await ctx.db.patch(serviceId, { stripeProductId: "prod_membership_123" });
+    });
+    const subId = await seedSubscription(t, {
+      userId,
+      serviceId,
+      vehicleId,
+      adminId: userId,
+      startDate: "2026-12-20",
+      status: "active",
+    });
+
+    await t.action(internal.subscriptions.createStripeSubscriptionFromBooking, {
+      subscriptionId: subId,
+    });
+
+    const subCall = fetchCalls.find((c) =>
+      c.url.endsWith("/v1/subscriptions"),
+    );
+    expect(subCall).toBeTruthy();
+    const params = new URLSearchParams(subCall!.body);
+    expect(params.get("items[0][price_data][product]")).toBe(
+      "prod_membership_123",
+    );
+    expect(subCall!.body).not.toContain("product_data");
+  });
+
+  test("pauseStripeSubscription uses pause_collection instead of cancel_at_period_end", async () => {
+    const t = convexTest(schema, modules);
+    process.env.STRIPE_SECRET_KEY = "sk_test_mock";
+
+    await t.action(internal.subscriptions.pauseStripeSubscription, {
+      stripeSubscriptionId: "sub_pause_test_123",
+    });
+
+    const pauseCall = fetchCalls.find((c) =>
+      c.url.includes("/v1/subscriptions/sub_pause_test_123"),
+    );
+    expect(pauseCall).toBeTruthy();
+    const params = new URLSearchParams(pauseCall!.body);
+    expect(params.get("pause_collection[behavior]")).toBe("void");
+    expect(params.get("cancel_at_period_end")).toBeNull();
+  });
 });

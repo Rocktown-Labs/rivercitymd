@@ -1079,7 +1079,7 @@ describe("payments", () => {
     };
 
     // Call webhook handler
-    await t.action(api.payments.handleWebhook, {
+    await t.action(internal.payments.handleWebhook, {
       body: JSON.stringify(webhookEvent),
       signature: "test_signature",
     });
@@ -1197,7 +1197,7 @@ describe("payments", () => {
     };
 
     // Call webhook handler
-    await t.action(api.payments.handleWebhook, {
+    await t.action(internal.payments.handleWebhook, {
       body: JSON.stringify(webhookEvent),
       signature: "test_signature",
     });
@@ -1257,11 +1257,11 @@ describe("payments", () => {
       },
     };
 
-    await t.action(api.payments.handleWebhook, {
+    await t.action(internal.payments.handleWebhook, {
       body: JSON.stringify(webhookEvent),
       signature: "test_signature",
     });
-    await t.action(api.payments.handleWebhook, {
+    await t.action(internal.payments.handleWebhook, {
       body: JSON.stringify(webhookEvent),
       signature: "test_signature",
     });
@@ -1287,7 +1287,7 @@ describe("payments", () => {
     };
 
     // Should not throw, just ignore unknown event types
-    await t.action(api.payments.handleWebhook, {
+    await t.action(internal.payments.handleWebhook, {
       body: JSON.stringify(webhookEvent),
       signature: "test_signature",
     });
@@ -3542,5 +3542,250 @@ describe("payments", () => {
     expect(invoice?.depositAmount).toBe(50);
     expect(invoice?.remainingBalance).toBe(30);
     expect(invoice?.dueDate).toBe("2024-12-07");
+  });
+
+  test("createPaymentIntent requires auth and sends form-encoded metadata and automatic_payment_methods", async () => {
+    const t = convexTest(schema, modules);
+    const userId = await createTestUser(t, true);
+    const adminId = await t.run(async (ctx: any) => {
+      const id = await ctx.db.insert("users", {
+        name: "Admin",
+        email: "admin-pi@test.com",
+        role: "admin",
+      });
+      await ctx.db.patch(id, { clerkUserId: id });
+      return id;
+    });
+    const { invoiceId } = await createTestAppointmentWithInvoice(
+      t,
+      userId,
+      adminId,
+    );
+
+    await expect(
+      t.action(api.payments.createPaymentIntent, {
+        amount: 50,
+        currency: "usd",
+        customerId: "cus_test_123",
+        invoiceId,
+        paymentType: "deposit",
+      }),
+    ).rejects.toThrow("Not authenticated");
+
+    let capturedBody = "";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string | URL, options?: RequestInit) => {
+        capturedBody =
+          options?.body instanceof URLSearchParams
+            ? options.body.toString()
+            : String(options?.body ?? "");
+        return {
+          ok: true,
+          json: async () => ({ id: "pi_encoded_123", amount: 5000 }),
+        } as Response;
+      }),
+    );
+
+    const asUser = t.withIdentity({ subject: userId, email: "test@example.com" });
+    await asUser.action(api.payments.createPaymentIntent, {
+      amount: 50,
+      currency: "usd",
+      customerId: "cus_test_123",
+      invoiceId,
+      paymentType: "deposit",
+    });
+
+    const params = new URLSearchParams(capturedBody);
+    expect(params.get("metadata[invoiceId]")).toBe(String(invoiceId));
+    expect(params.get("metadata[type]")).toBe("deposit");
+    expect(params.get("automatic_payment_methods[enabled]")).toBe("true");
+    expect(params.get("metadata")).toBeNull();
+    expect(params.get("automatic_payment_methods")).toBeNull();
+  });
+
+  test("setDefaultPaymentMethod rejects another user's payment method", async () => {
+    const t = convexTest(schema, modules);
+    const userA = await createTestUser(t, true);
+    const userB = await t.run(async (ctx: any) => {
+      const id = await ctx.db.insert("users", {
+        name: "Other User",
+        email: "other-pm@test.com",
+        role: "client",
+        timesServiced: 0,
+        totalSpent: 0,
+        status: "active",
+      });
+      await ctx.db.patch(id, { clerkUserId: id });
+      return id;
+    });
+    const pmB = await t.run(async (ctx: any) => {
+      return await ctx.db.insert("paymentMethods", {
+        userId: userB,
+        stripePaymentMethodId: "pm_other_123",
+        type: "card",
+        last4: "4242",
+        brand: "visa",
+        isDefault: false,
+        createdAt: new Date().toISOString(),
+      });
+    });
+
+    const asUserA = t.withIdentity({ subject: userA, email: "test@example.com" });
+    await expect(
+      asUserA.mutation(api.payments.setDefaultPaymentMethod, {
+        paymentMethodId: pmB,
+      }),
+    ).rejects.toThrow("Payment method not found");
+  });
+
+  test("validateBookingPromoCode resolves 2025-09-30.clover promotion.coupon payloads", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const urlString = String(url);
+        if (urlString.includes("/promotion_codes")) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: [
+                {
+                  id: "promo_clover_1",
+                  active: true,
+                  promotion: { type: "coupon", coupon: "CLOVER20" },
+                },
+              ],
+            }),
+          } as Response;
+        }
+        if (urlString.includes("/coupons/CLOVER20")) {
+          return {
+            ok: true,
+            json: async () => ({
+              id: "CLOVER20",
+              percent_off: 20,
+              valid: true,
+            }),
+          } as Response;
+        }
+        return { ok: false, status: 404, text: async () => "not found" } as Response;
+      }),
+    );
+
+    const result = await t.action(api.payments.validateBookingPromoCode, {
+      code: "FALL20",
+      orderTotal: 200,
+    });
+    expect(result).toEqual({
+      code: "CLOVER20",
+      discountType: "percent",
+      discountValue: 20,
+      discountAmount: 40,
+    });
+  });
+
+  test("reissueStripeInvoice deletes attached draft invoiceitems before deleting a draft invoice", async () => {
+    const t = convexTest(schema, modules);
+    const userId = await createTestUser(t, true);
+    const adminId = await t.run(async (ctx: any) => {
+      const id = await ctx.db.insert("users", {
+        name: "Admin",
+        email: "admin-retire@test.com",
+        role: "admin",
+      });
+      await ctx.db.patch(id, { clerkUserId: id });
+      return id;
+    });
+    const { invoiceId } = await createTestAppointmentWithInvoice(
+      t,
+      userId,
+      adminId,
+    );
+    await t.mutation(internal.invoices.updateDepositStatusInternal, {
+      invoiceId,
+      depositPaid: true,
+      depositPaymentIntentId: "pi_dep_retire",
+      status: "draft",
+    });
+    await t.mutation(internal.invoices.updateStripeInvoiceData, {
+      invoiceId,
+      stripeInvoiceId: "in_old_draft_1",
+      stripeInvoiceUrl: "https://stripe.test/old",
+      status: "draft",
+    });
+
+    const ops: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, options?: RequestInit) => {
+        const urlString = String(url);
+        const method = (options?.method ?? "GET").toUpperCase();
+        ops.push(`${method} ${urlString.replace("https://api.stripe.com/v1/", "")}`);
+
+        if (method === "GET" && urlString.endsWith("/invoices/in_old_draft_1")) {
+          return {
+            ok: true,
+            json: async () => ({ id: "in_old_draft_1", status: "draft" }),
+          } as Response;
+        }
+        if (method === "GET" && urlString.includes("invoiceitems?invoice=in_old_draft_1")) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: [{ id: "ii_attached_1" }, { id: "ii_attached_2" }],
+              has_more: false,
+            }),
+          } as Response;
+        }
+        if (method === "DELETE" && urlString.includes("/invoiceitems/")) {
+          return { ok: true, json: async () => ({ deleted: true }) } as Response;
+        }
+        if (method === "DELETE" && urlString.endsWith("/invoices/in_old_draft_1")) {
+          return { ok: true, json: async () => ({ deleted: true }) } as Response;
+        }
+        if (method === "GET" && urlString.includes("/customers/")) {
+          return { ok: true, json: async () => ({ id: "cus_test_123", email: "test@example.com" }) } as Response;
+        }
+        if (method === "POST" && urlString.endsWith("/invoices")) {
+          return { ok: true, json: async () => ({ id: "in_new_2", status: "draft" }) } as Response;
+        }
+        if (method === "POST" && urlString.endsWith("/invoiceitems")) {
+          return { ok: true, json: async () => ({ id: "ii_new_1" }) } as Response;
+        }
+        if (method === "POST" && urlString.endsWith("/invoices/in_new_2/finalize")) {
+          return {
+            ok: true,
+            json: async () => ({
+              id: "in_new_2",
+              status: "open",
+              hosted_invoice_url: "https://stripe.test/invoices/in_new_2",
+            }),
+          } as Response;
+        }
+        if (method === "POST" && urlString.endsWith("/invoices/in_new_2/send")) {
+          return {
+            ok: true,
+            json: async () => ({
+              id: "in_new_2",
+              status: "open",
+              hosted_invoice_url: "https://stripe.test/invoices/in_new_2",
+            }),
+          } as Response;
+        }
+        return { ok: true, json: async () => ({ id: "ok" }) } as Response;
+      }),
+    );
+
+    const asAdmin = t.withIdentity({ subject: adminId, email: "admin-retire@test.com" });
+    await asAdmin.action(api.payments.reissueStripeInvoice, { invoiceId });
+
+    const deleteItem1Idx = ops.indexOf("DELETE invoiceitems/ii_attached_1");
+    const deleteItem2Idx = ops.indexOf("DELETE invoiceitems/ii_attached_2");
+    const deleteDraftIdx = ops.indexOf("DELETE invoices/in_old_draft_1");
+    expect(deleteItem1Idx).toBeGreaterThan(-1);
+    expect(deleteItem2Idx).toBeGreaterThan(-1);
+    expect(deleteDraftIdx).toBeGreaterThan(deleteItem1Idx);
+    expect(deleteDraftIdx).toBeGreaterThan(deleteItem2Idx);
   });
 });

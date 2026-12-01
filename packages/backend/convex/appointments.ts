@@ -22,6 +22,7 @@ import {
   type VehicleSize,
 } from "./lib/pricing";
 import { calculateTravelBufferMinutesForMiles } from "./lib/travelFees";
+import { STRIPE_API_VERSION } from "./lib/stripeApi";
 import {
   getInvoiceDueDateFromDate,
   getInvoiceDueDateFromDateKey,
@@ -2611,6 +2612,7 @@ export const createStripeInvoice = action({
       headers: {
         Authorization: `Bearer ${stripeSecretKey}`,
         "Content-Type": "application/x-www-form-urlencoded",
+        "Stripe-Version": STRIPE_API_VERSION,
       },
       body: new URLSearchParams({
         customer: stripeCustomerId!,
@@ -2639,11 +2641,12 @@ export const createStripeInvoice = action({
             headers: {
               Authorization: `Bearer ${stripeSecretKey}`,
               "Content-Type": "application/x-www-form-urlencoded",
+              "Stripe-Version": STRIPE_API_VERSION,
             },
             body: new URLSearchParams({
               customer: stripeCustomerId!,
               invoice: stripeInvoice.id,
-              price: stripePriceId,
+              "pricing[price]": stripePriceId,
               quantity: args.vehicles.length.toString(),
             }),
           },
@@ -2839,24 +2842,27 @@ export const createStripeInvoiceInternal = internalAction({
     // Create draft Stripe invoice first, then attach items directly to it
     const dueDate = getInvoiceDueDateFromDateKey(args.scheduledDate);
 
+    const invoiceBody = new URLSearchParams({
+      customer: stripeCustomerId,
+      collection_method: "send_invoice",
+      days_until_due: String(REMAINING_BALANCE_DUE_DAYS),
+      auto_advance: "true",
+      pending_invoice_items_behavior: "exclude",
+      description: `Mobile detailing service - ${args.scheduledDate}`,
+      "metadata[appointmentId]": String(args.appointmentId),
+    });
+    if (args.invoiceId) {
+      invoiceBody.set("metadata[invoiceId]", String(args.invoiceId));
+    }
+
     const invoiceResponse = await fetch("https://api.stripe.com/v1/invoices", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${stripeSecretKey}`,
         "Content-Type": "application/x-www-form-urlencoded",
+        "Stripe-Version": STRIPE_API_VERSION,
       },
-      body: new URLSearchParams({
-        customer: stripeCustomerId,
-        collection_method: "send_invoice",
-        days_until_due: String(REMAINING_BALANCE_DUE_DAYS),
-        auto_advance: "true",
-        pending_invoice_items_behavior: "exclude",
-        description: `Mobile detailing service - ${args.scheduledDate}`,
-        metadata: JSON.stringify({
-          invoiceId: args.invoiceId,
-          appointmentId: args.appointmentId,
-        }),
-      }),
+      body: invoiceBody,
     });
 
     if (!invoiceResponse.ok) {
@@ -2876,11 +2882,12 @@ export const createStripeInvoiceInternal = internalAction({
             headers: {
               Authorization: `Bearer ${stripeSecretKey}`,
               "Content-Type": "application/x-www-form-urlencoded",
+              "Stripe-Version": STRIPE_API_VERSION,
             },
             body: new URLSearchParams({
               customer: stripeCustomerId,
               invoice: invoice.id,
-              price: stripePriceId,
+              "pricing[price]": stripePriceId,
               quantity: args.vehicles.length.toString(),
             }),
           },
@@ -3098,7 +3105,7 @@ export const chargeDeposit = internalAction({
     // Create Payment Intent for deposit
     try {
       const paymentIntent: any = await ctx.runAction(
-        api.payments.createPaymentIntent,
+        internal.payments.createPaymentIntentInternal,
         {
           amount: invoice.depositAmount,
           currency: "usd",

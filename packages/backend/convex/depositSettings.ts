@@ -1,7 +1,8 @@
-import { query, mutation, action, internalMutation, internalQuery } from "./_generated/server";
+import { query, mutation, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
 import { requireAdmin } from "./auth";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
+import { stripeApiCall } from "./lib/stripeApi";
 
 // Get deposit settings
 export const get = query({
@@ -56,7 +57,7 @@ export const upsert = mutation({
         amountPerVehicle: args.amountPerVehicle,
       });
       // Schedule Stripe product update
-      await ctx.scheduler.runAfter(0, api.depositSettings.updateStripeProduct, {
+      await ctx.scheduler.runAfter(0, internal.depositSettings.updateStripeProduct, {
         settingsId: existing._id,
       });
       return existing._id;
@@ -66,7 +67,7 @@ export const upsert = mutation({
         isActive: true,
       });
       // Schedule Stripe product creation
-      await ctx.scheduler.runAfter(0, api.depositSettings.createStripeProduct, {
+      await ctx.scheduler.runAfter(0, internal.depositSettings.createStripeProduct, {
         settingsId,
       });
       return settingsId;
@@ -75,52 +76,32 @@ export const upsert = mutation({
 });
 
 // Create Stripe product for deposit
-export const createStripeProduct = action({
+export const createStripeProduct = internalAction({
   args: {
     settingsId: v.id("depositSettings"),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const settings = await ctx.runQuery(api.depositSettings.get, {});
+    const settings = await ctx.runQuery(internal.depositSettings.getInternal, {});
     if (!settings) throw new Error("Deposit settings not found");
 
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) {
+    if (!process.env.STRIPE_SECRET_KEY) {
       // No-op when Stripe key is missing (e.g. test env) to avoid writes after test transaction
       console.warn("STRIPE_SECRET_KEY not set, skipping deposit createStripeProduct");
       return null;
     }
 
-    // Create Stripe product
-    const productResponse = await fetch("https://api.stripe.com/v1/products", {
+    const product = await stripeApiCall("products", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${stripeSecretKey}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
       body: new URLSearchParams({
         name: "Appointment Deposit",
-        description: `Deposit per vehicle for appointment booking`,
+        description: "Deposit per vehicle for appointment booking",
         "metadata[type]": "deposit",
       }),
     });
 
-    if (!productResponse.ok) {
-      const errorText = await productResponse.text();
-      throw new Error(
-        `Stripe product creation failed: ${productResponse.status} ${errorText}`,
-      );
-    }
-
-    const product = await productResponse.json();
-
-    // Create price
-    const priceResponse = await fetch("https://api.stripe.com/v1/prices", {
+    const price = await stripeApiCall("prices", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${stripeSecretKey}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
       body: new URLSearchParams({
         product: product.id,
         unit_amount: Math.round(settings.amountPerVehicle * 100).toString(),
@@ -128,15 +109,6 @@ export const createStripeProduct = action({
         "metadata[type]": "deposit",
       }),
     });
-
-    if (!priceResponse.ok) {
-      const errorText = await priceResponse.text();
-      throw new Error(
-        `Stripe price creation failed: ${priceResponse.status} ${errorText}`,
-      );
-    }
-
-    const price = await priceResponse.json();
 
     // Update settings with Stripe IDs
     await ctx.runMutation(internal.depositSettings.updateStripeIds, {
@@ -150,49 +122,38 @@ export const createStripeProduct = action({
 });
 
 // Update Stripe product for deposit
-export const updateStripeProduct = action({
+export const updateStripeProduct = internalAction({
   args: {
     settingsId: v.id("depositSettings"),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const settings = await ctx.runQuery(api.depositSettings.get, {});
+    const settings = await ctx.runQuery(internal.depositSettings.getInternal, {});
     if (!settings) throw new Error("Deposit settings not found");
     if (!settings.stripeProductId) {
       // Create if doesn't exist
-      await ctx.runAction(api.depositSettings.createStripeProduct, {
+      await ctx.runAction(internal.depositSettings.createStripeProduct, {
         settingsId: args.settingsId,
       });
       return null;
     }
 
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) {
+    if (!process.env.STRIPE_SECRET_KEY) {
       throw new Error("STRIPE_SECRET_KEY environment variable is not set");
     }
 
-    // Update product
-    await fetch(`https://api.stripe.com/v1/products/${settings.stripeProductId}`, {
+    await stripeApiCall(`products/${encodeURIComponent(settings.stripeProductId)}`, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${stripeSecretKey}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
       body: new URLSearchParams({
         name: "Appointment Deposit",
-        description: `Deposit per vehicle for appointment booking`,
+        description: "Deposit per vehicle for appointment booking",
       }),
     });
 
-    // Update price if amount changed
+    // Update price if amount changed (Stripe prices are immutable)
     if (settings.stripePriceId) {
-      // Create new price (Stripe prices are immutable)
-      const priceResponse = await fetch("https://api.stripe.com/v1/prices", {
+      const newPrice = await stripeApiCall("prices", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${stripeSecretKey}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
         body: new URLSearchParams({
           product: settings.stripeProductId,
           unit_amount: Math.round(settings.amountPerVehicle * 100).toString(),
@@ -200,15 +161,11 @@ export const updateStripeProduct = action({
           "metadata[type]": "deposit",
         }),
       });
-
-      if (priceResponse.ok) {
-        const newPrice = await priceResponse.json();
-        await ctx.runMutation(internal.depositSettings.updateStripeIds, {
-          settingsId: args.settingsId,
-          stripeProductId: settings.stripeProductId,
-          stripePriceId: newPrice.id,
-        });
-      }
+      await ctx.runMutation(internal.depositSettings.updateStripeIds, {
+        settingsId: args.settingsId,
+        stripeProductId: settings.stripeProductId,
+        stripePriceId: newPrice.id,
+      });
     }
 
     return null;
