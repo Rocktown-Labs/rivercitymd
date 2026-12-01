@@ -225,6 +225,23 @@ test("apply mode deletes only eligible pending items and reports individual dele
             description: "Active sub item",
             created: 1786383202,
           },
+          {
+            id: "ii_keep_basil_sub",
+            customer: "cus_target",
+            invoice: null,
+            parent: {
+              type: "subscription_details",
+              subscription_details: {
+                subscription: "sub_basil_active",
+                subscription_item: "si_basil_active",
+              },
+            },
+            proration: false,
+            amount: 14500,
+            currency: "usd",
+            description: "Basil+ subscription item",
+            created: 1786383203,
+          },
         ],
       });
     }),
@@ -241,11 +258,15 @@ test("apply mode deletes only eligible pending items and reports individual dele
   expect(result.applied).toBe(true);
   expect(result.eligibleCount).toBe(2);
   expect(result.deletedCount).toBe(1);
-  expect(result.skippedCount).toBe(1);
+  expect(result.skippedCount).toBe(2);
   expect(result.failedCount).toBe(1);
   expect(deletedPaths).toEqual([
     "/v1/invoiceitems/ii_ok",
     "/v1/invoiceitems/ii_fail",
+  ]);
+  expect(result.skippedItems.map((s) => s.id)).toEqual([
+    "ii_keep_sub",
+    "ii_keep_basil_sub",
   ]);
   expect(result.errors).toEqual([
     {

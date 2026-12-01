@@ -1749,6 +1749,8 @@ describe("payments", () => {
     });
 
     const deletedDrafts: string[] = [];
+    const deletedItems: string[] = [];
+    const cleanupOrder: string[] = [];
     let finalizeCalls = 0;
     let itemAttempt = 0;
 
@@ -1775,6 +1777,18 @@ describe("payments", () => {
             json: async () => ({ id: "in_draft_to_delete", status: "draft" }),
           } as Response;
         }
+        if (
+          urlString.includes("/invoiceitems/") &&
+          options?.method === "DELETE"
+        ) {
+          const itemId = urlString.split("/").pop() ?? "";
+          deletedItems.push(itemId);
+          cleanupOrder.push(`DELETE /invoiceitems/${itemId}`);
+          return {
+            ok: true,
+            json: async () => ({ id: itemId, deleted: true }),
+          } as Response;
+        }
         if (urlString.includes("/invoiceitems")) {
           itemAttempt += 1;
           if (itemAttempt === 2) {
@@ -1795,6 +1809,7 @@ describe("payments", () => {
           options?.method === "DELETE"
         ) {
           deletedDrafts.push("in_draft_to_delete");
+          cleanupOrder.push("DELETE /invoices/in_draft_to_delete");
           return {
             ok: true,
             json: async () => ({ id: "in_draft_to_delete", deleted: true }),
@@ -1828,7 +1843,12 @@ describe("payments", () => {
       env.CONVEX_TEST = previousConvexTest;
     }
 
+    expect(deletedItems).toEqual(["ii_1"]);
     expect(deletedDrafts).toEqual(["in_draft_to_delete"]);
+    expect(cleanupOrder).toEqual([
+      "DELETE /invoiceitems/ii_1",
+      "DELETE /invoices/in_draft_to_delete",
+    ]);
     expect(finalizeCalls).toBe(0);
     const invoice = await t.run(async (ctx: any) => ctx.db.get(invoiceId));
     expect(invoice?.stripeInvoiceId).toBeUndefined();

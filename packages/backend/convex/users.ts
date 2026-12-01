@@ -2074,6 +2074,7 @@ export const createUserAppointmentInvoice = action({
 
     const stripeInvoice: any = await invoiceResponse.json();
 
+    const createdItemIds: string[] = [];
     try {
       for (const stripePriceId of resolvedPriceIds) {
         const invoiceItemResponse = await fetch(
@@ -2097,8 +2098,23 @@ export const createUserAppointmentInvoice = action({
           const errorText = await invoiceItemResponse.text();
           throw new Error(`Failed to create invoice item: ${errorText}`);
         }
+        const createdItem = await invoiceItemResponse.json().catch(() => null);
+        if (typeof createdItem?.id === "string" && createdItem.id) {
+          createdItemIds.push(createdItem.id);
+        }
       }
     } catch (error) {
+      for (const itemId of createdItemIds) {
+        await fetch(
+          `https://api.stripe.com/v1/invoiceitems/${encodeURIComponent(itemId)}`,
+          {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${stripeSecretKey}`,
+            },
+          },
+        ).catch(() => undefined);
+      }
       await fetch(`https://api.stripe.com/v1/invoices/${stripeInvoice.id}`, {
         method: "DELETE",
         headers: {

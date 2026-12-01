@@ -627,9 +627,10 @@ async function createStripeInvoiceAfterDepositImpl(
     `[payments] createStripeInvoiceAfterDeposit:invoiceCreated invoiceId=${args.invoiceId} stripeInvoiceId=${stripeInvoice.id} collectionMethod=${collectionMethod} dueDate=${invoice.dueDate}`,
   );
 
+  const createdItemIds: string[] = [];
   try {
     for (const lineItem of lineItemsToCreate) {
-      await stripeApiCall("invoiceitems", {
+      const createdItem = await stripeApiCall("invoiceitems", {
         method: "POST",
         body: new URLSearchParams({
           customer: stripeCustomerId,
@@ -639,8 +640,26 @@ async function createStripeInvoiceAfterDepositImpl(
           description: lineItem.description,
         }),
       });
+      if (typeof createdItem?.id === "string" && createdItem.id) {
+        createdItemIds.push(createdItem.id);
+      }
     }
   } catch (error) {
+    // Delete every item already attached to the draft before deleting the draft
+    // itself: deleting a draft invoice in Stripe can return attached items to
+    // pending on the customer profile.
+    for (const itemId of createdItemIds) {
+      try {
+        await stripeApiCall(`invoiceitems/${encodeURIComponent(itemId)}`, {
+          method: "DELETE",
+        });
+      } catch (itemCleanupError) {
+        console.warn(
+          `[payments] createStripeInvoiceAfterDeposit:itemCleanupFailed invoiceId=${args.invoiceId} stripeInvoiceId=${stripeInvoice.id} itemId=${itemId}`,
+          itemCleanupError,
+        );
+      }
+    }
     try {
       await stripeApiCall(`invoices/${stripeInvoice.id}`, {
         method: "DELETE",

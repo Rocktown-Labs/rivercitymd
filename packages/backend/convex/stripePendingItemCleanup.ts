@@ -55,6 +55,7 @@ type StripeInvoiceItem = {
   invoice?: unknown;
   subscription?: unknown;
   subscription_item?: unknown;
+  parent?: unknown;
   proration?: unknown;
   deleted?: unknown;
   amount?: unknown;
@@ -86,6 +87,25 @@ function resolveCustomerId(raw: unknown): string | undefined {
   return undefined;
 }
 
+function hasBasilSubscriptionParent(parent: unknown): boolean {
+  if (!parent || typeof parent !== "object") return false;
+  const record = parent as {
+    type?: unknown;
+    subscription_details?: unknown;
+  };
+  if (record.type === "subscription_details") return true;
+  if (record.subscription_details && typeof record.subscription_details === "object") {
+    const details = record.subscription_details as {
+      subscription?: unknown;
+      subscription_item?: unknown;
+    };
+    if (details.subscription != null || details.subscription_item != null) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function getSkipReason(item: StripeInvoiceItem): string | null {
   if (typeof item.id !== "string" || !item.id.startsWith("ii_")) {
     return "Invalid Stripe invoice item ID";
@@ -99,7 +119,11 @@ function getSkipReason(item: StripeInvoiceItem): string | null {
   if (item.invoice != null) {
     return "Already attached to an invoice";
   }
-  if (item.subscription != null || item.subscription_item != null) {
+  if (
+    item.subscription != null ||
+    item.subscription_item != null ||
+    hasBasilSubscriptionParent(item.parent)
+  ) {
     return "Linked to a subscription";
   }
   if (item.proration === true) {
