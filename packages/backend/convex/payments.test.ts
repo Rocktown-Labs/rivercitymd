@@ -1585,6 +1585,7 @@ describe("payments", () => {
 
     const invoiceItemBodies: string[] = [];
     const invoiceBodies: string[] = [];
+    const requestOrder: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL, options?: RequestInit) => {
@@ -1607,6 +1608,7 @@ describe("payments", () => {
         }
 
         if (urlString.includes("/invoiceitems")) {
+          requestOrder.push("POST /invoiceitems");
           invoiceItemBodies.push(body);
           return {
             ok: true,
@@ -1618,6 +1620,7 @@ describe("payments", () => {
           urlString.endsWith("/invoices") &&
           options?.method === "POST"
         ) {
+          requestOrder.push("POST /invoices");
           invoiceBodies.push(body);
           return {
             ok: true,
@@ -1626,6 +1629,7 @@ describe("payments", () => {
         }
 
         if (urlString.includes("/invoices/in_backfill_123/finalize")) {
+          requestOrder.push("POST /invoices/finalize");
           return {
             ok: true,
             json: async () => ({
@@ -1682,6 +1686,19 @@ describe("payments", () => {
     }
 
     expect(invoiceItemBodies.length).toBeGreaterThan(0);
+    // Draft invoice must be created first with pending_invoice_items_behavior=exclude
+    // and every line item attached directly to that invoice so items never orphan
+    // on the customer profile.
+    expect(requestOrder[0]).toBe("POST /invoices");
+    expect(requestOrder[requestOrder.length - 1]).toBe("POST /invoices/finalize");
+    expect(
+      invoiceBodies.every((body) =>
+        body.includes("pending_invoice_items_behavior=exclude"),
+      ),
+    ).toBe(true);
+    expect(
+      invoiceItemBodies.every((body) => body.includes("invoice=in_backfill_123")),
+    ).toBe(true);
     // Price IDs are intentionally missing in the service, so invoice item creation
     // must use amount-based line items from invoice.items.
     expect(invoiceItemBodies.some((body) => body.includes("price="))).toBe(
@@ -1703,6 +1720,118 @@ describe("payments", () => {
     expect(invoice?.stripeInvoiceUrl).toBe(
       "https://stripe.test/invoices/in_backfill_123",
     );
+  });
+
+  test("createStripeInvoiceAfterDeposit deletes draft invoice if attaching a line item fails", async () => {
+    const t = convexTest(schema, modules);
+    const userId = await createTestUser(t, true);
+    const adminId = await t.run(async (ctx: any) => {
+      return await ctx.db.insert("users", {
+        name: "Admin",
+        email: "admin@test.com",
+        role: "admin",
+      });
+    });
+    const { appointmentId, invoiceId } = await createTestAppointmentWithInvoice(
+      t,
+      userId,
+      adminId,
+    );
+
+    await t.run(async (ctx: any) => {
+      await ctx.db.patch(userId, { stripeCustomerId: "cus_cleanup_123" });
+    });
+    await t.mutation(internal.invoices.updateDepositStatusInternal, {
+      invoiceId,
+      depositPaid: true,
+      depositPaymentIntentId: "pi_deposit_cleanup_123",
+      status: "draft",
+    });
+
+    const deletedDrafts: string[] = [];
+    let finalizeCalls = 0;
+    let itemAttempt = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, options?: RequestInit) => {
+        const urlString = typeof url === "string" ? url : url.toString();
+
+        if (urlString.includes("/customers/")) {
+          return {
+            ok: true,
+            json: async () => ({ id: "cus_cleanup_123" }),
+          } as Response;
+        }
+        if (urlString.includes("/invoices?customer=")) {
+          return {
+            ok: true,
+            json: async () => ({ data: [] }),
+          } as Response;
+        }
+        if (urlString.endsWith("/invoices") && options?.method === "POST") {
+          return {
+            ok: true,
+            json: async () => ({ id: "in_draft_to_delete", status: "draft" }),
+          } as Response;
+        }
+        if (urlString.includes("/invoiceitems")) {
+          itemAttempt += 1;
+          if (itemAttempt === 2) {
+            return {
+              ok: false,
+              status: 400,
+              text: async () =>
+                JSON.stringify({ error: { message: "Simulated item failure" } }),
+            } as Response;
+          }
+          return {
+            ok: true,
+            json: async () => ({ id: `ii_${itemAttempt}` }),
+          } as Response;
+        }
+        if (
+          urlString.endsWith("/invoices/in_draft_to_delete") &&
+          options?.method === "DELETE"
+        ) {
+          deletedDrafts.push("in_draft_to_delete");
+          return {
+            ok: true,
+            json: async () => ({ id: "in_draft_to_delete", deleted: true }),
+          } as Response;
+        }
+        if (urlString.includes("/finalize")) {
+          finalizeCalls += 1;
+        }
+        return {
+          ok: true,
+          json: async () => ({ id: "stripe_test_123" }),
+        } as Response;
+      }),
+    );
+
+    const env = process.env as Record<string, string | undefined>;
+    const previousNodeEnv = env.NODE_ENV;
+    const previousConvexTest = env.CONVEX_TEST;
+    env.NODE_ENV = "development";
+    env.CONVEX_TEST = "false";
+
+    try {
+      await expect(
+        t.action(internal.payments.createStripeInvoiceAfterDeposit, {
+          invoiceId,
+          appointmentId,
+        }),
+      ).rejects.toThrow("Simulated item failure");
+    } finally {
+      env.NODE_ENV = previousNodeEnv;
+      env.CONVEX_TEST = previousConvexTest;
+    }
+
+    expect(deletedDrafts).toEqual(["in_draft_to_delete"]);
+    expect(finalizeCalls).toBe(0);
+    const invoice = await t.run(async (ctx: any) => ctx.db.get(invoiceId));
+    expect(invoice?.stripeInvoiceId).toBeUndefined();
   });
 
   test("createStripeInvoiceAfterDeposit skips send for charge_automatically collection", async () => {

@@ -56,6 +56,7 @@ import type * as services from "../services.js";
 import type * as setupReadiness from "../setupReadiness.js";
 import type * as sms from "../sms.js";
 import type * as stripeClient from "../stripeClient.js";
+import type * as stripePendingItemCleanup from "../stripePendingItemCleanup.js";
 import type * as subscriptionCorrections from "../subscriptionCorrections.js";
 import type * as subscriptions from "../subscriptions.js";
 import type * as testEmails from "../testEmails.js";
@@ -125,6 +126,7 @@ declare const fullApi: ApiFromModules<{
   setupReadiness: typeof setupReadiness;
   sms: typeof sms;
   stripeClient: typeof stripeClient;
+  stripePendingItemCleanup: typeof stripePendingItemCleanup;
   subscriptionCorrections: typeof subscriptionCorrections;
   subscriptions: typeof subscriptions;
   testEmails: typeof testEmails;
