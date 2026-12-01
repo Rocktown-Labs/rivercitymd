@@ -298,3 +298,88 @@ test("archived products stay archived while a retry-safe active replacement rece
   expect(new Set(rateKeys).size).toBe(1);
   expect(ratesChanged).toBe(1);
 });
+
+test("allowGrandfatheredRate restores a custom rate without altering vehicle category", async () => {
+  const { t, args } = await setup();
+  // Seed the subscription already at the corrected SUV rate ($145) with category set.
+  await t.run(async (ctx) => {
+    await ctx.db.patch(args.vehicleId, {
+      vehicleTypeId: args.vehicleTypeId,
+      classification: {
+        source: "manual",
+        confidence: "high",
+        needsAdminReview: false,
+        rawCategory: "Confirmed SUV",
+      },
+    });
+    await ctx.db.patch(args.subscriptionId, {
+      totalPrice: 145,
+      basePricePerCycle: 145,
+    });
+    const invoices = await ctx.db.query("invoices").collect();
+    for (const inv of invoices) {
+      if (inv.status === "draft") {
+        await ctx.db.patch(inv._id, {
+          subtotal: 145,
+          total: 145,
+          remainingBalance: 145,
+          items: [{ serviceName: "Club", quantity: 1, unitPrice: 145, totalPrice: 145 }],
+        });
+        await ctx.db.patch(inv.appointmentId, { totalPrice: 145 });
+      }
+    }
+  });
+
+  let current = stripeSubscription(14500, "price_145");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (new URL(url).pathname === "/v1/products/prod_club")
+        return Response.json({ id: "prod_club", active: true });
+      if (options?.method === "POST") {
+        const body = new URLSearchParams(String(options.body));
+        expect(body.get("items[0][price_data][unit_amount]")).toBe("16500");
+        expect(body.get("proration_behavior")).toBe("none");
+        current = stripeSubscription(16500, "price_165");
+      }
+      return Response.json(current);
+    }),
+  );
+
+  // Without allowGrandfatheredRate, restoring $165 when SUV category is $145 is rejected.
+  await expect(
+    t.action(internal.subscriptionCorrections.reconcile, {
+      ...args,
+      expectedOldPrice: 145,
+      expectedNewPrice: 165,
+      apply: true,
+    }),
+  ).rejects.toThrow(/category rate/);
+
+  // With allowGrandfatheredRate: true, $165 is restored cleanly while vehicle category stays SUV.
+  const result = await t.action(internal.subscriptionCorrections.reconcile, {
+    ...args,
+    expectedOldPrice: 145,
+    expectedNewPrice: 165,
+    allowGrandfatheredRate: true,
+    reason: "Grandfathered original signup rate (#217)",
+    apply: true,
+  });
+
+  expect(result).toMatchObject({
+    applied: true,
+    stripePriceBefore: 145,
+    stripePriceAfter: 165,
+    updatedAppointments: 1,
+    preservedInvoices: 1,
+  });
+
+  const vehicle = await t.run((ctx) => ctx.db.get(args.vehicleId));
+  expect(vehicle?.vehicleTypeId).toBe(args.vehicleTypeId);
+  expect(vehicle?.classification?.rawCategory).toBe("Confirmed SUV");
+  const sub = await t.run((ctx) => ctx.db.get(args.subscriptionId));
+  expect(sub?.totalPrice).toBe(165);
+  expect(sub?.rateCorrections?.[0]?.reason).toBe(
+    "Grandfathered original signup rate (#217)",
+  );
+});

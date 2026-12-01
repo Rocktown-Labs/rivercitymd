@@ -15,6 +15,8 @@ const correction = v.object({
   expectedOldPrice: v.number(),
   expectedNewPrice: v.number(),
   today: v.string(),
+  allowGrandfatheredRate: v.optional(v.boolean()),
+  reason: v.optional(v.string()),
 });
 type Correction = typeof correction.type;
 const planValidator = v.object({
@@ -82,7 +84,10 @@ async function buildPlan(
       q.eq("serviceId", serviceId).eq("vehicleTypeId", args.vehicleTypeId),
     )
     .unique();
-  if (
+  if (args.allowGrandfatheredRate) {
+    if (!row?.isAvailable || row.price <= 0)
+      throw new Error("Category rate is not available");
+  } else if (
     !row?.isAvailable ||
     row.price !== args.expectedNewPrice ||
     row.price <= 0
@@ -102,7 +107,7 @@ async function buildPlan(
     vehicleTypeName: type.name,
     serviceId,
     oldPrice: args.expectedOldPrice,
-    newPrice: row.price,
+    newPrice: args.allowGrandfatheredRate ? args.expectedNewPrice : row.price,
   };
 }
 
@@ -138,17 +143,24 @@ export const finalize = internalMutation({
       throw new Error("Correction history requires review");
     const now = Date.now();
     const type = (await ctx.db.get(args.vehicleTypeId))!;
-    await ctx.db.patch(args.vehicleId, {
-      vehicleTypeId: type._id,
-      size: type.legacySize,
-      classification: {
-        source: "manual",
-        confidence: "high",
-        needsAdminReview: false,
-        rawCategory:
-          "Confirmed from administrator report; rate correction #208",
-      },
-    });
+    if (!args.allowGrandfatheredRate) {
+      await ctx.db.patch(args.vehicleId, {
+        vehicleTypeId: type._id,
+        size: type.legacySize,
+        classification: {
+          source: "manual",
+          confidence: "high",
+          needsAdminReview: false,
+          rawCategory:
+            "Confirmed from administrator report; rate correction #208",
+        },
+      });
+    }
+    const correctionReason =
+      args.reason?.trim() ||
+      (args.allowGrandfatheredRate
+        ? "Administrator-confirmed grandfathered rate; future rate only; no proration or refunds (#217)"
+        : "Administrator-confirmed vehicle/category correction; future rate only; no proration or refunds (#208)");
     await ctx.db.patch(sub._id, {
       totalPrice: plan.newPrice,
       basePricePerCycle: plan.newPrice,
@@ -176,8 +188,7 @@ export const finalize = internalMutation({
               vehicleId: plan.vehicleId,
               vehicleTypeId: plan.vehicleTypeId,
               stripePriceId: args.stripePriceId,
-              reason:
-                "Administrator-confirmed vehicle/category correction; future rate only; no proration or refunds (#208)",
+              reason: correctionReason,
             },
           ],
     });
@@ -374,6 +385,10 @@ export const reconcile = internalAction({
           expectedOldPrice: args.expectedOldPrice,
           expectedNewPrice: args.expectedNewPrice,
           today: args.today,
+          ...(args.allowGrandfatheredRate !== undefined
+            ? { allowGrandfatheredRate: args.allowGrandfatheredRate }
+            : {}),
+          ...(args.reason !== undefined ? { reason: args.reason } : {}),
           stripePriceId: priceId,
         })
       : { updatedAppointments: 0, preservedInvoices: 0 };
