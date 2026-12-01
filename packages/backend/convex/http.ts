@@ -9,7 +9,10 @@ import { registerRoutes } from "@convex-dev/stripe";
 import type Stripe from "stripe";
 import type { Id } from "./_generated/dataModel";
 import { formatTime12h } from "./lib/time";
-import { extractStripeInvoiceSubscriptionId } from "./lib/stripeApi";
+import {
+  STRIPE_API_VERSION,
+  extractStripeInvoiceSubscriptionId,
+} from "./lib/stripeApi";
 import {
   getDefaultAdminEmailRecipients,
   getDefaultAdminSmsRecipients,
@@ -444,6 +447,7 @@ registerTwilioRoutes(http);
 // We add custom event handlers for our business logic
 registerRoutes(http, components.stripe, {
   webhookPath: "/stripe/webhook",
+  apiVersion: STRIPE_API_VERSION,
   onEvent: async (ctx, event: Stripe.Event) => {
     if (
       CONFIG_ONLY_STRIPE_EVENT_PREFIXES.some((prefix) =>
