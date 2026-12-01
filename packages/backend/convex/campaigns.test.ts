@@ -292,6 +292,64 @@ describe("membership campaign audience", () => {
     expect(sendingCampaign?.startedAt).toBeTypeOf("number");
   });
 
+  test("claimAndScheduleDueCampaignsInternal claims due campaigns directly in a mutation", async () => {
+    const t = convexTest(schema, modules);
+    await seedBookingSetup(t, { includeBookableService: false });
+    const { maintenanceServiceId } = await seedServices(t);
+
+    const adminId = await t.run(async (ctx) => {
+      return await ctx.db.insert("users", {
+        name: "Cron Admin",
+        email: "cron-admin@example.com",
+        role: "admin",
+      });
+    });
+    const draftId = await createExpiredDraft(t, {
+      email: "due-cron@example.com",
+      maintenanceServiceId,
+    });
+
+    const campaign = await t.mutation(
+      internal.campaigns.createCampaignInternal,
+      {
+        name: "Scheduled Mutation Campaign",
+        audience: { statuses: ["expired"] },
+        createdBy: adminId,
+        scheduledAt: Date.now() - 1000,
+        status: "scheduled",
+        candidates: [
+          {
+            draftId,
+            email: "due-cron@example.com",
+            name: "Due Cron",
+            consent: true,
+            metadata: {
+              planName: "River City Maintenance Club",
+              includedServiceName: "Maintenance Refresh",
+              monthlyPrice: 145,
+              oneTimePrice: 175,
+              savingsPerVisit: 30,
+              annualSavings: 360,
+              membershipKind: "replacement" as const,
+            },
+          },
+        ],
+      },
+    );
+
+    const claimed = await t.mutation(
+      internal.campaigns.claimAndScheduleDueCampaignsInternal,
+      {},
+    );
+    expect(claimed).toEqual([campaign.campaignId]);
+
+    const sendingCampaign = await t.run(async (ctx) => {
+      return await ctx.db.get(campaign.campaignId);
+    });
+    expect(sendingCampaign?.status).toBe("sending");
+    expect(sendingCampaign?.startedAt).toBeTypeOf("number");
+  });
+
   test("dedupes Maintenance Refresh recovery candidates by email", async () => {
     const t = convexTest(schema, modules);
     await seedBookingSetup(t, { includeBookableService: false });

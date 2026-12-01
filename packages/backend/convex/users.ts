@@ -266,13 +266,16 @@ export const getNewCustomersCount = query({
     await requireAdmin(ctx);
 
     const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
-    const users = await ctx.db.query("users").collect();
+    const recentUsers = await ctx.db
+      .query("users")
+      .withIndex("by_creation_time", (q) =>
+        q.gte("_creationTime", thirtyDaysAgo),
+      )
+      .collect();
 
     // Filter for customers (not admins) created in last 30 days
     // Admin status is determined by stored role field
-    const newCustomers = users.filter((user) => {
-      return user.role !== "admin" && user._creationTime >= thirtyDaysAgo;
-    });
+    const newCustomers = recentUsers.filter((user) => user.role !== "admin");
 
     return newCustomers.length;
   },

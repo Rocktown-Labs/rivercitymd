@@ -18,11 +18,22 @@ export const getMonthlyStats = query({
 
     // Get appointments from last month onward using by_date index
     const rangeStart = firstDayOfLastMonth.toISOString().split("T")[0];
-    const appointments = await ctx.db
-      .query("appointments")
-      .withIndex("by_date", (q) => q.gte("scheduledDate", rangeStart))
-      .collect();
-    const users = await ctx.db.query("users").collect();
+    const [appointments, activeClients, invoices] = await Promise.all([
+      ctx.db
+        .query("appointments")
+        .withIndex("by_date", (q) => q.gte("scheduledDate", rangeStart))
+        .collect(),
+      ctx.db
+        .query("users")
+        .withIndex("by_status", (q) => q.eq("status", "active"))
+        .collect(),
+      ctx.db
+        .query("invoices")
+        .withIndex("by_creation_time", (q) =>
+          q.gte("_creationTime", firstDayOfLastMonth.getTime()),
+        )
+        .collect(),
+    ]);
 
     // Filter by month
     const thisMonth = appointments.filter((a) => {
@@ -56,16 +67,12 @@ export const getMonthlyStats = query({
         ? ((thisMonth.length - lastMonth.length) / lastMonth.length) * 100
         : 0;
 
-    // Active customers
-    const activeClients = users.filter((u) => u.status === "active");
-
     // Average service time in hours
     const totalDuration = thisMonth.reduce((sum, a) => sum + a.duration, 0);
     const avgDuration =
       thisMonth.length > 0 ? totalDuration / thisMonth.length / 60 : 0;
 
     // Calculate deposits
-    const invoices = await ctx.db.query("invoices").collect();
     const thisMonthInvoices = invoices.filter((inv) => {
       const date = new Date(inv._creationTime);
       return date >= firstDayOfMonth && inv.depositPaid === true;
@@ -199,7 +206,12 @@ export const getDashboardAnalytics = query({
       totalCustomers > 0 ? (returningCustomers / totalCustomers) * 100 : 0;
 
     // Calculate deposits for analytics
-    const invoices = await ctx.db.query("invoices").collect();
+    const invoices = await ctx.db
+      .query("invoices")
+      .withIndex("by_creation_time", (q) =>
+        q.gte("_creationTime", lastMonthStart.getTime()),
+      )
+      .collect();
     const thisMonthInvoices = invoices.filter((inv) => {
       const date = new Date(inv._creationTime);
       return date >= thisMonthStart && inv.depositPaid === true;

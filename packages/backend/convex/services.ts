@@ -178,7 +178,11 @@ async function ensureVehicleTypeForPrice(ctx: any, price: VehiclePriceInput) {
   return await ctx.db.get(vehicleTypeId);
 }
 
-async function getServiceVehiclePrices(ctx: any, serviceId: Id<"services">) {
+async function getServiceVehiclePrices(
+  ctx: any,
+  serviceId: Id<"services">,
+  vehicleTypesById?: Map<Id<"vehicleTypes">, Doc<"vehicleTypes">>,
+) {
   const prices = await ctx.db
     .query("serviceVehiclePrices")
     .withIndex("by_service", (q: any) => q.eq("serviceId", serviceId))
@@ -186,7 +190,9 @@ async function getServiceVehiclePrices(ctx: any, serviceId: Id<"services">) {
 
   const rows = await Promise.all(
     prices.map(async (price: Doc<"serviceVehiclePrices">) => {
-      const vehicleType = await ctx.db.get(price.vehicleTypeId);
+      const vehicleType = vehicleTypesById
+        ? (vehicleTypesById.get(price.vehicleTypeId) ?? null)
+        : await ctx.db.get(price.vehicleTypeId);
       return {
         ...price,
         vehicleType,
@@ -204,11 +210,20 @@ async function getServiceVehiclePrices(ctx: any, serviceId: Id<"services">) {
 async function getServiceVehiclePricesForPresentation(
   ctx: any,
   service: Doc<"services">,
+  vehicleTypesCache?: {
+    list: Doc<"vehicleTypes">[];
+    byId: Map<Id<"vehicleTypes">, Doc<"vehicleTypes">>;
+  },
 ) {
-  const storedPrices = await getServiceVehiclePrices(ctx, service._id);
+  const storedPrices = await getServiceVehiclePrices(
+    ctx,
+    service._id,
+    vehicleTypesCache?.byId,
+  );
   if (storedPrices.length > 0) return storedPrices;
 
-  const vehicleTypes = await ctx.db.query("vehicleTypes").collect();
+  const vehicleTypes =
+    vehicleTypesCache?.list ?? (await ctx.db.query("vehicleTypes").collect());
   const legacyMappings = [
     { slug: "car", price: service.basePriceSmall ?? service.basePrice ?? 0 },
     { slug: "suv", price: service.basePriceMedium ?? service.basePrice ?? 0 },
@@ -1160,13 +1175,24 @@ export const deleteService = mutation({
 export const listWithBookingStats = query({
   args: {},
   handler: async (ctx) => {
-    const services = await ctx.db.query("services").collect();
-
-    // Get this month's appointments
     const today = new Date();
     const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-    const appointments = await ctx.db.query("appointments").collect();
-    const thisMonth = appointments.filter(
+    const firstDayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
+
+    const [services, vehicleTypes, appointmentsFromMonth] = await Promise.all([
+      ctx.db.query("services").collect(),
+      ctx.db.query("vehicleTypes").collect(),
+      ctx.db
+        .query("appointments")
+        .withIndex("by_date", (q) => q.gte("scheduledDate", firstDayIso))
+        .collect(),
+    ]);
+
+    const vehicleTypesCache = {
+      list: vehicleTypes,
+      byId: new Map(vehicleTypes.map((vt) => [vt._id, vt] as const)),
+    };
+    const thisMonth = appointmentsFromMonth.filter(
       (a) => new Date(a.scheduledDate) >= firstDayOfMonth,
     );
 
@@ -1185,7 +1211,11 @@ export const listWithBookingStats = query({
         serviceType: normalizeServiceType(service.serviceType),
         serviceTypeLabel:
           SERVICE_TYPE_LABELS[normalizeServiceType(service.serviceType)],
-        vehiclePrices: await getServiceVehiclePricesForPresentation(ctx, service),
+        vehiclePrices: await getServiceVehiclePricesForPresentation(
+          ctx,
+          service,
+          vehicleTypesCache,
+        ),
         bookings: bookingCount,
         popularity,
       };
