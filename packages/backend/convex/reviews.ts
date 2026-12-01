@@ -210,7 +210,7 @@ export const getNewReviewsCount = query({
     const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
     const reviews = await ctx.db
       .query("reviews")
-      .filter((q) => q.gte(q.field("_creationTime"), sevenDaysAgo))
+      .withIndex("by_creation_time", (q) => q.gte("_creationTime", sevenDaysAgo))
       .collect();
 
     return reviews.length;

@@ -70,7 +70,8 @@ const schema = defineSchema({
   })
     .index("by_email", ["email"])
     .index("by_clerk_user_id", ["clerkUserId"])
-    .index("by_role", ["role"]),
+    .index("by_role", ["role"])
+    .index("by_status", ["status"]),
 
   // Business Information
   businessInfo: defineTable({

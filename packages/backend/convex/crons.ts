@@ -9,13 +9,22 @@ const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 crons.interval(
   "process-scheduled-email-campaigns",
   { minutes: 5 },
-  internal.campaigns.processDueCampaigns,
+  internal.campaigns.claimAndScheduleDueCampaignsInternal,
   {},
 );
 
-crons.interval(
-  "queue-maintenance-refresh-recovery",
-  { minutes: 60 },
+// 8:00 AM America/Chicago falls at 13:00 UTC (CDT) or 14:00 UTC (CST).
+// enqueueMaintenanceRefreshRecovery verifies getCentralHour() === 8 so only the active DST window executes.
+crons.daily(
+  "queue-maintenance-refresh-recovery-cdt",
+  { hourUTC: 13, minuteUTC: 0 },
+  internal.campaigns.enqueueMaintenanceRefreshRecovery,
+  {},
+);
+
+crons.daily(
+  "queue-maintenance-refresh-recovery-cst",
+  { hourUTC: 14, minuteUTC: 0 },
   internal.campaigns.enqueueMaintenanceRefreshRecovery,
   {},
 );

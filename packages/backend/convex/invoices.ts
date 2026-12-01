@@ -573,25 +573,32 @@ export const listWithDetails = query({
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
 
-    let invoices = await ctx.db.query("invoices").collect();
+    const invoices = args.status
+      ? await ctx.db
+          .query("invoices")
+          .withIndex("by_status", (q) => q.eq("status", args.status!))
+          .collect()
+      : await ctx.db.query("invoices").collect();
 
-    if (args.status) {
-      invoices = invoices.filter((i) => i.status === args.status);
-    }
-
-    const enrichedInvoices = await Promise.all(
-      invoices.map(async (invoice) => {
-        const user = await ctx.db.get(invoice.userId);
-
-        return {
-          ...invoice,
-          customer: user?.name || "Unknown",
-          customerEmail: user?.email || "",
-          serviceName: invoice.items[0]?.serviceName || "Service",
-          paymentMethod: "Credit Card", // TODO: Add to schema when available
-        };
-      }),
+    const uniqueUserIds = [...new Set(invoices.map((invoice) => invoice.userId))];
+    const usersList = await Promise.all(
+      uniqueUserIds.map((id) => ctx.db.get(id)),
     );
+    const userById = new Map(
+      uniqueUserIds.map((id, i) => [id, usersList[i] ?? null] as const),
+    );
+
+    const enrichedInvoices = invoices.map((invoice) => {
+      const user = userById.get(invoice.userId) ?? null;
+
+      return {
+        ...invoice,
+        customer: user?.name || "Unknown",
+        customerEmail: user?.email || "",
+        serviceName: invoice.items[0]?.serviceName || "Service",
+        paymentMethod: "Credit Card", // TODO: Add to schema when available
+      };
+    });
 
     return enrichedInvoices.sort((a, b) => b.dueDate.localeCompare(a.dueDate));
   },
@@ -627,12 +634,22 @@ export const getUnpaidInvoicesCountAdmin = query({
   handler: async (ctx) => {
     await requireAdmin(ctx);
 
-    const invoices = await ctx.db
-      .query("invoices")
-      .filter((q) => q.neq(q.field("status"), "paid"))
-      .collect();
+    const [draft, sent, overdue] = await Promise.all([
+      ctx.db
+        .query("invoices")
+        .withIndex("by_status", (q) => q.eq("status", "draft"))
+        .collect(),
+      ctx.db
+        .query("invoices")
+        .withIndex("by_status", (q) => q.eq("status", "sent"))
+        .collect(),
+      ctx.db
+        .query("invoices")
+        .withIndex("by_status", (q) => q.eq("status", "overdue"))
+        .collect(),
+    ]);
 
-    return invoices.length;
+    return draft.length + sent.length + overdue.length;
   },
 });
 

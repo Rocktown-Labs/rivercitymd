@@ -3014,32 +3014,63 @@ export const listWithDetails = query({
     if (!userId) throw new Error("Not authenticated");
     await requireAdmin(ctx);
 
-    const appointments = await ctx.db.query("appointments").collect();
+    const appointments = args.status
+      ? await ctx.db
+          .query("appointments")
+          .withIndex("by_status", (q) => q.eq("status", args.status!))
+          .collect()
+      : await ctx.db.query("appointments").collect();
+
+    const uniqueUserIds = [...new Set(appointments.map((apt) => apt.userId))];
+    const uniqueServiceIds = [
+      ...new Set(appointments.flatMap((apt) => apt.serviceIds)),
+    ];
+    const uniqueVehicleIds = [
+      ...new Set(appointments.flatMap((apt) => apt.vehicleIds)),
+    ];
+
+    const [usersList, servicesList, vehiclesList] = await Promise.all([
+      Promise.all(uniqueUserIds.map((id) => ctx.db.get(id))),
+      Promise.all(uniqueServiceIds.map((id) => ctx.db.get(id))),
+      Promise.all(uniqueVehicleIds.map((id) => ctx.db.get(id))),
+    ]);
+
+    const userById = new Map(
+      uniqueUserIds.map((id, i) => [id, usersList[i] ?? null] as const),
+    );
+    const serviceById = new Map(
+      uniqueServiceIds.map((id, i) => [id, servicesList[i] ?? null] as const),
+    );
+    const vehicleById = new Map(
+      uniqueVehicleIds.map((id, i) => [id, vehiclesList[i] ?? null] as const),
+    );
 
     // Join with users, services, and vehicles
     const enrichedAppointments = await Promise.all(
       appointments.map(async (apt) => {
-        const user = await ctx.db.get(apt.userId);
-        const services = await Promise.all(
-          apt.serviceIds.map((id) => ctx.db.get(id)),
-        );
-        const vehicles = await Promise.all(
-          apt.vehicleIds.map((id) => ctx.db.get(id)),
-        );
-        const linkedLog = await ctx.db
-          .query("tripLogs")
-          .withIndex("by_appointment", (q) => q.eq("appointmentId", apt._id))
-          .first();
-        const invoice = await ctx.db
-          .query("invoices")
-          .withIndex("by_appointment", (q) => q.eq("appointmentId", apt._id))
-          .first();
+        const user = userById.get(apt.userId) ?? null;
+        const services = apt.serviceIds
+          .map((id) => serviceById.get(id) ?? null)
+          .filter((s) => s !== null);
+        const vehicles = apt.vehicleIds
+          .map((id) => vehicleById.get(id) ?? null)
+          .filter((v) => v !== null);
+        const [linkedLog, invoice] = await Promise.all([
+          ctx.db
+            .query("tripLogs")
+            .withIndex("by_appointment", (q) => q.eq("appointmentId", apt._id))
+            .first(),
+          ctx.db
+            .query("invoices")
+            .withIndex("by_appointment", (q) => q.eq("appointmentId", apt._id))
+            .first(),
+        ]);
 
         return {
           ...apt,
           user,
-          services: services.filter((s) => s !== null),
-          vehicles: vehicles.filter((v) => v !== null),
+          services,
+          vehicles,
           tripLogStatus: linkedLog
             ? linkedLog.status
             : apt.status === "completed"
@@ -3055,11 +3086,7 @@ export const listWithDetails = query({
       }),
     );
 
-    const filtered = args.status
-      ? enrichedAppointments.filter((a) => a.status === args.status)
-      : enrichedAppointments;
-
-    return filtered.sort((a, b) => {
+    return enrichedAppointments.sort((a, b) => {
       if (a.scheduledDate === b.scheduledDate) {
         return a.scheduledTime.localeCompare(b.scheduledTime);
       }

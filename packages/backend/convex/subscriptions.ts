@@ -209,10 +209,17 @@ export const getActiveCount = query({
   args: {},
   handler: async (ctx) => {
     await requireAdmin(ctx);
-    const subs = await ctx.db.query("subscriptions").collect();
-    return subs.filter(
-      (s) => s.status === "pending_payment" || s.status === "past_due",
-    ).length;
+    const [pendingPayment, pastDue] = await Promise.all([
+      ctx.db
+        .query("subscriptions")
+        .withIndex("by_status", (q) => q.eq("status", "pending_payment"))
+        .collect(),
+      ctx.db
+        .query("subscriptions")
+        .withIndex("by_status", (q) => q.eq("status", "past_due"))
+        .collect(),
+    ]);
+    return pendingPayment.length + pastDue.length;
   },
 });
 

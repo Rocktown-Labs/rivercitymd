@@ -549,49 +549,95 @@ export const findMaintenanceRefreshRecoveryCandidatesInternal = internalQuery({
       return { candidates: [] };
     }
 
-    const users = await ctx.db.query("users").collect();
-    const usersByEmail = new Map<string, Doc<"users">[]>();
-    const usersByName = new Map<string, Doc<"users">[]>();
-    for (const user of users) {
-      const email = normalizeEmail(user.email);
-      if (email) {
-        const matches = usersByEmail.get(email) ?? [];
-        matches.push(user);
-        usersByEmail.set(email, matches);
-      }
-      const name = (user.name ?? "").trim().toLowerCase();
-      if (name) {
-        const matches = usersByName.get(name) ?? [];
-        matches.push(user);
-        usersByName.set(name, matches);
-      }
+    const expiredDrafts = await ctx.db
+      .query("bookingDrafts")
+      .withIndex("by_status", (q) => q.eq("status", "expired"))
+      .collect();
+
+    const prefilteredDrafts = expiredDrafts.filter(
+      (draft) =>
+        !draft.abandonedEmailSentAt &&
+        !draft.abandonedEmailScheduledId &&
+        !draft.abandonedFollowUpScheduledId &&
+        Boolean(draft.customerEmail) &&
+        draft.serviceIds.some((serviceId) =>
+          maintenanceServiceIds.has(serviceId),
+        ),
+    );
+    if (prefilteredDrafts.length === 0) {
+      return { candidates: [] };
     }
 
-    const appointments = await ctx.db.query("appointments").collect();
-    const invoices = await ctx.db.query("invoices").collect();
-    const subscriptions = await ctx.db.query("subscriptions").collect();
-    const existingCustomerUserIds = new Set<Id<"users">>([
-      ...appointments.map((appointment) => appointment.userId),
-      ...invoices.map((invoice) => invoice.userId),
-      ...subscriptions.map((subscription) => subscription.userId),
-    ]);
+    const nonAllowlistedDrafts = prefilteredDrafts.filter(
+      (draft) => !RECOVERY_ALLOWLIST_EMAILS.has(normalizeEmail(draft.customerEmail)),
+    );
 
-    const drafts = await ctx.db.query("bookingDrafts").collect();
-    const candidates = drafts
-      .filter((draft) => {
-        if (
-          draft.status !== "expired" ||
-          draft.abandonedEmailSentAt ||
-          draft.abandonedEmailScheduledId ||
-          draft.abandonedFollowUpScheduledId ||
-          !draft.customerEmail ||
-          !draft.serviceIds.some((serviceId) =>
-            maintenanceServiceIds.has(serviceId),
-          )
-        ) {
-          return false;
+    const usersByEmail = new Map<string, Doc<"users">[]>();
+    const usersByName = new Map<string, Doc<"users">[]>();
+    const existingCustomerUserIds = new Set<Id<"users">>();
+
+    if (nonAllowlistedDrafts.length > 0) {
+      const targetEmails = new Set(
+        nonAllowlistedDrafts
+          .map((draft) => normalizeEmail(draft.customerEmail))
+          .filter(Boolean),
+      );
+      const targetNames = new Set(
+        nonAllowlistedDrafts
+          .map((draft) => (draft.customerName ?? "").trim().toLowerCase())
+          .filter(Boolean),
+      );
+
+      const candidateUserIdsToCheck = new Set<Id<"users">>();
+      for (const draft of nonAllowlistedDrafts) {
+        if (draft.convertedUserId) {
+          candidateUserIdsToCheck.add(draft.convertedUserId);
         }
+      }
 
+      const users = await ctx.db.query("users").collect();
+      for (const user of users) {
+        const email = normalizeEmail(user.email);
+        if (email && targetEmails.has(email)) {
+          const matches = usersByEmail.get(email) ?? [];
+          matches.push(user);
+          usersByEmail.set(email, matches);
+          candidateUserIdsToCheck.add(user._id);
+        }
+        const name = (user.name ?? "").trim().toLowerCase();
+        if (name && targetNames.has(name)) {
+          const matches = usersByName.get(name) ?? [];
+          matches.push(user);
+          usersByName.set(name, matches);
+          candidateUserIdsToCheck.add(user._id);
+        }
+      }
+
+      await Promise.all(
+        [...candidateUserIdsToCheck].map(async (userId) => {
+          const [apt, inv, sub] = await Promise.all([
+            ctx.db
+              .query("appointments")
+              .withIndex("by_user", (q) => q.eq("userId", userId))
+              .first(),
+            ctx.db
+              .query("invoices")
+              .withIndex("by_user", (q) => q.eq("userId", userId))
+              .first(),
+            ctx.db
+              .query("subscriptions")
+              .withIndex("by_user", (q) => q.eq("userId", userId))
+              .first(),
+          ]);
+          if (apt || inv || sub) {
+            existingCustomerUserIds.add(userId);
+          }
+        }),
+      );
+    }
+
+    const candidates = prefilteredDrafts
+      .filter((draft) => {
         const email = normalizeEmail(draft.customerEmail);
         if (RECOVERY_ALLOWLIST_EMAILS.has(email)) {
           return true;
@@ -976,6 +1022,35 @@ export const claimDueCampaignsInternal = internalMutation({
         status: "sending",
         startedAt: now,
       });
+    }
+
+    return due.map((campaign) => campaign._id);
+  },
+});
+
+export const claimAndScheduleDueCampaignsInternal = internalMutation({
+  args: {},
+  handler: async (ctx): Promise<Id<"emailCampaigns">[]> => {
+    const now = Date.now();
+    const scheduled = await ctx.db
+      .query("emailCampaigns")
+      .withIndex("by_status", (q) => q.eq("status", "scheduled"))
+      .take(50);
+    const due = scheduled.filter(
+      (campaign) =>
+        campaign.scheduledAt !== undefined && campaign.scheduledAt <= now,
+    );
+
+    for (const campaign of due) {
+      await ctx.db.patch(campaign._id, {
+        status: "sending",
+        startedAt: now,
+      });
+      await ctx.scheduler.runAfter(
+        0,
+        internal.campaigns.processCampaignBatch,
+        { campaignId: campaign._id },
+      );
     }
 
     return due.map((campaign) => campaign._id);
