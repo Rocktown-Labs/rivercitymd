@@ -2016,8 +2016,9 @@ export const createUserAppointmentInvoice = action({
       });
     }
 
-    // Create invoice items using existing Stripe price IDs from services
+    // Resolve Stripe price IDs before creating the draft invoice
     const vehicleSize = args.vehicles[0]?.size || "medium";
+    const resolvedPriceIds: string[] = [];
 
     for (const service of args.services) {
       if (!service.stripePriceIds || service.stripePriceIds.length === 0) {
@@ -2040,30 +2041,11 @@ export const createUserAppointmentInvoice = action({
         );
       }
 
-      // Create invoice item
-      const invoiceItemResponse = await fetch(
-        "https://api.stripe.com/v1/invoiceitems",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${stripeSecretKey}`,
-            "Content-Type": "application/x-www-form-urlencoded",
-          },
-          body: new URLSearchParams({
-            customer: stripeCustomerId!,
-            price: stripePriceId,
-            quantity: args.vehicles.length.toString(),
-          }),
-        },
-      );
-
-      if (!invoiceItemResponse.ok) {
-        const errorText = await invoiceItemResponse.text();
-        throw new Error(`Failed to create invoice item: ${errorText}`);
-      }
+      resolvedPriceIds.push(stripePriceId);
     }
 
-    // Create the invoice
+    // Create the draft invoice first, excluding unrelated pending items, then
+    // attach each line item directly to it.
     const dueDate = getInvoiceDueDateFromDateKey(args.scheduledDate);
 
     const invoiceResponse: Response = await fetch(
@@ -2079,6 +2061,7 @@ export const createUserAppointmentInvoice = action({
           collection_method: "send_invoice",
           days_until_due: String(REMAINING_BALANCE_DUE_DAYS),
           auto_advance: "true",
+          pending_invoice_items_behavior: "exclude",
           description: `Mobile detailing service - ${args.scheduledDate}`,
         }),
       },
@@ -2090,6 +2073,56 @@ export const createUserAppointmentInvoice = action({
     }
 
     const stripeInvoice: any = await invoiceResponse.json();
+
+    const createdItemIds: string[] = [];
+    try {
+      for (const stripePriceId of resolvedPriceIds) {
+        const invoiceItemResponse = await fetch(
+          "https://api.stripe.com/v1/invoiceitems",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${stripeSecretKey}`,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: new URLSearchParams({
+              customer: stripeCustomerId!,
+              invoice: stripeInvoice.id,
+              price: stripePriceId,
+              quantity: args.vehicles.length.toString(),
+            }),
+          },
+        );
+
+        if (!invoiceItemResponse.ok) {
+          const errorText = await invoiceItemResponse.text();
+          throw new Error(`Failed to create invoice item: ${errorText}`);
+        }
+        const createdItem = await invoiceItemResponse.json().catch(() => null);
+        if (typeof createdItem?.id === "string" && createdItem.id) {
+          createdItemIds.push(createdItem.id);
+        }
+      }
+    } catch (error) {
+      for (const itemId of createdItemIds) {
+        await fetch(
+          `https://api.stripe.com/v1/invoiceitems/${encodeURIComponent(itemId)}`,
+          {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${stripeSecretKey}`,
+            },
+          },
+        ).catch(() => undefined);
+      }
+      await fetch(`https://api.stripe.com/v1/invoices/${stripeInvoice.id}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${stripeSecretKey}`,
+        },
+      }).catch(() => undefined);
+      throw error;
+    }
 
     // Send the invoice (Stripe will email it automatically)
     const sendResponse: Response = await fetch(

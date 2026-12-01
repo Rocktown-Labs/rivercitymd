@@ -549,7 +549,10 @@ async function createStripeInvoiceAfterDepositImpl(
     throw new Error("Invoice has no line items");
   }
 
-  let createdLineItemCount = 0;
+  const lineItemsToCreate: Array<{
+    amountInCents: number;
+    description: string;
+  }> = [];
   for (const item of invoice.items) {
     const quantity = Math.max(1, item.quantity || 1);
     const lineTotal =
@@ -567,45 +570,29 @@ async function createStripeInvoiceAfterDepositImpl(
       continue;
     }
 
-    await stripeApiCall("invoiceitems", {
-      method: "POST",
-      body: new URLSearchParams({
-        customer: stripeCustomerId,
-        amount: lineAmountInCents.toString(),
-        currency: "usd",
-        description: formatStripeLineItemDescription(item, quantity),
-      }),
+    lineItemsToCreate.push({
+      amountInCents: lineAmountInCents,
+      description: formatStripeLineItemDescription(item, quantity),
     });
-    createdLineItemCount += 1;
   }
 
-  if (createdLineItemCount === 0) {
+  if (lineItemsToCreate.length === 0) {
     throw new Error("No valid invoice line items were created in Stripe");
   }
 
   if (invoice.depositAmount && invoice.depositAmount > 0) {
     const depositAmountInCents = Math.round(invoice.depositAmount * 100);
-    await stripeApiCall("invoiceitems", {
-      method: "POST",
-      body: new URLSearchParams({
-        customer: stripeCustomerId,
-        amount: `-${depositAmountInCents}`,
-        currency: "usd",
-        description: `Deposit payment (${invoice.invoiceNumber})`,
-      }),
+    lineItemsToCreate.push({
+      amountInCents: -depositAmountInCents,
+      description: `Deposit payment (${invoice.invoiceNumber})`,
     });
   }
 
   if (invoice.giftCardApplied && invoice.giftCardApplied > 0) {
     const giftCardAmountInCents = Math.round(invoice.giftCardApplied * 100);
-    await stripeApiCall("invoiceitems", {
-      method: "POST",
-      body: new URLSearchParams({
-        customer: stripeCustomerId,
-        amount: `-${giftCardAmountInCents}`,
-        currency: "usd",
-        description: `Gift card credit (${invoice.invoiceNumber})`,
-      }),
+    lineItemsToCreate.push({
+      amountInCents: -giftCardAmountInCents,
+      description: `Gift card credit (${invoice.invoiceNumber})`,
     });
   }
 
@@ -613,6 +600,7 @@ async function createStripeInvoiceAfterDepositImpl(
     customer: stripeCustomerId,
     collection_method: collectionMethod,
     auto_advance: "true",
+    pending_invoice_items_behavior: "exclude",
     description: `Mobile detailing service - ${appointment.scheduledDate}`,
   });
   if (collectionMethod === "send_invoice") {
@@ -626,6 +614,11 @@ async function createStripeInvoiceAfterDepositImpl(
     appointmentId: String(args.appointmentId),
   });
 
+  // Create the draft invoice first with pending_invoice_items_behavior="exclude"
+  // and attach every line item directly to it. Creating standalone customer
+  // invoiceitems beforehand leaves orphaned pending items on modern Stripe API
+  // versions (2024-09-30.acacia+), producing $0 invoices and inflating later
+  // subscription renewals.
   const stripeInvoice = await stripeApiCall("invoices", {
     method: "POST",
     body: invoiceParams,
@@ -633,6 +626,52 @@ async function createStripeInvoiceAfterDepositImpl(
   console.log(
     `[payments] createStripeInvoiceAfterDeposit:invoiceCreated invoiceId=${args.invoiceId} stripeInvoiceId=${stripeInvoice.id} collectionMethod=${collectionMethod} dueDate=${invoice.dueDate}`,
   );
+
+  const createdItemIds: string[] = [];
+  try {
+    for (const lineItem of lineItemsToCreate) {
+      const createdItem = await stripeApiCall("invoiceitems", {
+        method: "POST",
+        body: new URLSearchParams({
+          customer: stripeCustomerId,
+          invoice: stripeInvoice.id,
+          amount: lineItem.amountInCents.toString(),
+          currency: "usd",
+          description: lineItem.description,
+        }),
+      });
+      if (typeof createdItem?.id === "string" && createdItem.id) {
+        createdItemIds.push(createdItem.id);
+      }
+    }
+  } catch (error) {
+    // Delete every item already attached to the draft before deleting the draft
+    // itself: deleting a draft invoice in Stripe can return attached items to
+    // pending on the customer profile.
+    for (const itemId of createdItemIds) {
+      try {
+        await stripeApiCall(`invoiceitems/${encodeURIComponent(itemId)}`, {
+          method: "DELETE",
+        });
+      } catch (itemCleanupError) {
+        console.warn(
+          `[payments] createStripeInvoiceAfterDeposit:itemCleanupFailed invoiceId=${args.invoiceId} stripeInvoiceId=${stripeInvoice.id} itemId=${itemId}`,
+          itemCleanupError,
+        );
+      }
+    }
+    try {
+      await stripeApiCall(`invoices/${stripeInvoice.id}`, {
+        method: "DELETE",
+      });
+    } catch (cleanupError) {
+      console.warn(
+        `[payments] createStripeInvoiceAfterDeposit:draftCleanupFailed invoiceId=${args.invoiceId} stripeInvoiceId=${stripeInvoice.id}`,
+        cleanupError,
+      );
+    }
+    throw error;
+  }
 
   const finalizedInvoice = await stripeApiCall(`invoices/${stripeInvoice.id}/finalize`, {
     method: "POST",
