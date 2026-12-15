@@ -2,6 +2,11 @@
 
 All notable changes to the River City Mobile Detailing project are documented in this file, structured by releases and version numbers derived from the repository's git commit history.
 
+## [v0.1.9] - 2026-12-15
+### Fixed
+- Compute future weekday dates dynamically in `packages/backend/convex/subscriptions.test.ts` so subscription tests remain deterministic over time.
+- Align Expo SDK 57 patch versions in `apps/native/package.json` to satisfy `expo install --check`.
+
 ## [v0.1.8] - 2026-12-15
 ### Added
 - Native Gift Card visual with Reanimated 3D flip and haptic feedback (`GiftCardVisual`).

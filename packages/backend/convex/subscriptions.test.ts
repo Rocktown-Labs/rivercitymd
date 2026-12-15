@@ -4,9 +4,24 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { modules, stripeFetchMock } from "./test.setup";
 
-// 2026-12-07 is a Monday, 2026-12-08 a Tuesday (both in the future).
-const MONDAY = "2026-12-07";
-const TUESDAY = "2026-12-08";
+// Compute a future Monday and Tuesday (always day 1..7 of next month so +1/+2/+3 months never overflow February).
+function addCalendarMonths(isoDate: string, months: number): string {
+  const [y, m, day] = isoDate.split("-").map(Number);
+  const target = new Date(Date.UTC(y, m - 1 + months, day, 12, 0, 0));
+  return target.toISOString().slice(0, 10);
+}
+
+function getFutureWeekdayPair() {
+  const now = new Date();
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 12, 0, 0));
+  const offsetToMonday = (8 - d.getUTCDay()) % 7;
+  d.setUTCDate(1 + offsetToMonday);
+  const monday = d.toISOString().slice(0, 10);
+  const tue = new Date(d.getTime() + 24 * 60 * 60 * 1000);
+  const tuesday = tue.toISOString().slice(0, 10);
+  return { monday, tuesday };
+}
+const { monday: MONDAY, tuesday: TUESDAY } = getFutureWeekdayPair();
 
 let fetchCalls: { url: string; body?: string }[] = [];
 
@@ -351,7 +366,7 @@ describe("subscriptions", () => {
 
     // Next cycle: pre-scheduled pending with a draft invoice.
     expect(appts[1].status).toBe("pending");
-    expect(appts[1].scheduledDate).toBe("2027-01-07");
+    expect(appts[1].scheduledDate).toBe(addCalendarMonths(MONDAY, 1));
     expect(appts[1].notes).toContain("confirms on payment");
     const nextInvoice = await appointmentInvoice(t, appts[1]._id);
     expect(nextInvoice?.status).toBe("draft");
@@ -479,7 +494,7 @@ describe("subscriptions", () => {
     expect(appts).toHaveLength(2);
     expect(appts[0].status).toBe("confirmed");
     expect(appts[1].status).toBe("pending");
-    expect(appts[1].scheduledDate).toBe("2027-01-08");
+    expect(appts[1].scheduledDate).toBe(addCalendarMonths(TUESDAY, 1));
     const confirmedInvoice = await appointmentInvoice(t, appts[0]._id);
     expect(confirmedInvoice?.status).toBe("paid");
 
@@ -523,11 +538,11 @@ describe("subscriptions", () => {
     appts = await subscriptionAppointments(t, subId);
     expect(appts).toHaveLength(3);
     expect(appts[1].status).toBe("confirmed");
-    expect(appts[1].scheduledDate).toBe("2027-01-07");
+    expect(appts[1].scheduledDate).toBe(addCalendarMonths(MONDAY, 1));
     const confirmedInvoice = await appointmentInvoice(t, appts[1]._id);
     expect(confirmedInvoice?.status).toBe("paid");
     expect(appts[2].status).toBe("pending");
-    expect(appts[2].scheduledDate).toBe("2027-02-07");
+    expect(appts[2].scheduledDate).toBe(addCalendarMonths(MONDAY, 2));
 
     user = await getUserDoc(t, userId);
     expect(user.timesServiced).toBe(2);
@@ -541,7 +556,7 @@ describe("subscriptions", () => {
     expect(appts).toHaveLength(4);
     expect(appts[2].status).toBe("confirmed");
     expect(appts[3].status).toBe("pending");
-    expect(appts[3].scheduledDate).toBe("2027-03-07");
+    expect(appts[3].scheduledDate).toBe(addCalendarMonths(MONDAY, 3));
 
     user = await getUserDoc(t, userId);
     expect(user.timesServiced).toBe(3);
