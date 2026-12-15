@@ -43,10 +43,28 @@ export default function AdminGiftCardsScreen() {
 
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<string>("all");
+  const [viewTab, setViewTab] = React.useState<"cards" | "dormant" | "reconciliation">("cards");
+  const [asOf] = React.useState(() => Date.now());
+  const ytdStart = React.useMemo(
+    () => new Date(new Date().getFullYear(), 0, 1).getTime(),
+    [],
+  );
   const stats = useQuery(api.giftCards.getAdminStats, isAdmin ? {} : "skip");
   const cards = useQuery(
     api.giftCards.listAdmin,
     isAdmin ? { status: statusFilter, search: search.trim() || undefined } : "skip",
+  );
+  const dormant = useQuery(
+    api.giftCards.listDormant,
+    isAdmin && viewTab === "dormant" ? { asOf } : "skip",
+  );
+  const reconciliation = useQuery(
+    api.giftCards.getLiabilityReconciliation,
+    isAdmin && viewTab === "reconciliation" ? { from: ytdStart, to: asOf } : "skip",
+  );
+  const ledger = useQuery(
+    api.giftCards.listLedgerTransactions,
+    isAdmin && viewTab === "reconciliation" ? { from: ytdStart, to: asOf } : "skip",
   );
   const customers = useQuery(api.users.list, isAdmin ? {} : "skip");
 
@@ -63,6 +81,8 @@ export default function AdminGiftCardsScreen() {
   const adjustBalance = useMutation(api.giftCards.adjustGiftCardBalance);
   const assignCustomer = useMutation(api.giftCards.assignGiftCardToCustomer);
   const voidCard = useMutation(api.giftCards.voidGiftCard);
+  const writeOffCard = useMutation(api.giftCards.writeOffGiftCard);
+  const reinstateCard = useMutation(api.giftCards.reinstateGiftCard);
 
   // Sell modal state
   const [sellOpen, setSellOpen] = React.useState(false);
@@ -296,7 +316,148 @@ export default function AdminGiftCardsScreen() {
         </View>
       ) : null}
 
+      {/* View Switcher: Cards / Dormant / Reconciliation */}
+      <View className="flex-row rounded-2xl bg-secondary p-1">
+        {(
+          [
+            { key: "cards", label: "All Cards" },
+            { key: "dormant", label: "Dormant" },
+            { key: "reconciliation", label: "Accounting" },
+          ] as const
+        ).map((t) => (
+          <Pressable
+            key={t.key}
+            onPress={() => setViewTab(t.key)}
+            className={`flex-1 items-center rounded-xl py-2 ${
+              viewTab === t.key ? "bg-card shadow-sm" : ""
+            }`}
+          >
+            <Text
+              className={`text-xs font-bold ${
+                viewTab === t.key ? "text-foreground" : "text-muted-foreground"
+              }`}
+            >
+              {t.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {viewTab === "dormant" ? (
+        dormant?.length ? (
+          <View className="gap-3">
+            {dormant.map((row: any) => (
+              <Card key={row._id} className="border border-border">
+                <CardContent className="gap-2.5 p-4">
+                  <View className="flex-row items-center justify-between">
+                    <View className="flex-1">
+                      <Text className="text-sm font-bold">
+                        {row.recipientName || row.purchaserName} · ends {row.codeLast4}
+                      </Text>
+                      <Text className="text-xs text-muted-foreground">
+                        Balance: ${(row.balance ?? 0).toFixed(2)}
+                      </Text>
+                    </View>
+                  </View>
+                  <View className="flex-row gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="flex-1"
+                      onPress={() =>
+                        void writeOffCard({
+                          giftCardId: row._id,
+                          type: "breakage",
+                          note: "Dormant breakage write-off from mobile",
+                        })
+                          .then(() => Alert.alert("Written off", "Recorded as breakage."))
+                          .catch((e) => Alert.alert("Error", e.message))
+                      }
+                    >
+                      <Text className="text-xs font-semibold">Write Off Breakage</Text>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="flex-1"
+                      onPress={() =>
+                        void writeOffCard({
+                          giftCardId: row._id,
+                          type: "escheatment",
+                          note: "Dormant escheatment from mobile",
+                        })
+                          .then(() => Alert.alert("Recorded", "Recorded as escheatment."))
+                          .catch((e) => Alert.alert("Error", e.message))
+                      }
+                    >
+                      <Text className="text-xs font-semibold">Escheat</Text>
+                    </Button>
+                  </View>
+                </CardContent>
+              </Card>
+            ))}
+          </View>
+        ) : (
+          <EmptyState
+            title="No dormant cards"
+            description="Cards inactive past the dormancy threshold appear here."
+          />
+        )
+      ) : viewTab === "reconciliation" ? (
+        <View className="gap-3">
+          {reconciliation ? (
+            <Card className="border border-border">
+              <CardContent className="gap-2 p-4">
+                <Text className="text-sm font-bold">YTD Liability Roll-Forward</Text>
+                <Text className="text-xs text-muted-foreground">
+                  Opening: ${(reconciliation.opening ?? 0).toFixed(2)} ·
+                  Issued: +${(reconciliation.issued ?? 0).toFixed(2)} ·
+                  Redeemed: -${Math.abs(reconciliation.redeemed ?? 0).toFixed(2)}
+                </Text>
+                <Text className="text-sm font-bold text-accent">
+                  Closing Liability: ${(reconciliation.closing ?? 0).toFixed(2)}
+                </Text>
+              </CardContent>
+            </Card>
+          ) : null}
+          {ledger?.length ? (
+            <View className="gap-2">
+              {ledger.slice(0, 20).map((tx: any) => (
+                <View
+                  key={tx._id}
+                  className="flex-row items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5"
+                >
+                  <View className="flex-1 pr-2">
+                    <Text className="text-xs font-bold capitalize">
+                      {tx.type} · ends {tx.codeLast4 || "—"}
+                    </Text>
+                    <Text className="text-[11px] text-muted-foreground">
+                      {new Date(tx.createdAt).toLocaleDateString()}
+                      {tx.note ? ` · ${tx.note}` : ""}
+                    </Text>
+                  </View>
+                  <Text
+                    className={`text-xs font-bold ${
+                      tx.amount < 0 ? "text-destructive" : "text-emerald-600"
+                    }`}
+                  >
+                    {tx.amount < 0 ? "-" : "+"}${Math.abs(tx.amount).toFixed(2)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <EmptyState
+              title="No ledger entries"
+              description="YTD gift card accounting transactions appear here."
+            />
+          )}
+        </View>
+      ) : null}
+
       {/* Search & Status Filter */}
+      {viewTab === "cards" ? (
+      <>
       <Input
         value={search}
         onChangeText={setSearch}
@@ -375,6 +536,8 @@ export default function AdminGiftCardsScreen() {
           description="Sell a gift card or adjust your search filter."
         />
       )}
+      </>
+      ) : null}
 
       {/* Sell Gift Card Modal */}
       <Modal
@@ -649,6 +812,25 @@ export default function AdminGiftCardsScreen() {
                   >
                     <Trash2 size={13} color="#ffffff" />
                     <Text className="text-xs font-bold text-white">Void</Text>
+                  </Button>
+                ) : null}
+
+                {detail.status === "depleted" && (detail.amount ?? 0) > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isMutating}
+                    onPress={() =>
+                      void reinstateCard({
+                        giftCardId: detail._id,
+                        amount: detail.amount,
+                        note: "Reinstated from mobile admin",
+                      })
+                        .then(() => Alert.alert("Reinstated", "Balance restored."))
+                        .catch((e) => Alert.alert("Error", e.message))
+                    }
+                  >
+                    <Text className="text-xs font-semibold">Reinstate</Text>
                   </Button>
                 ) : null}
               </View>

@@ -56,6 +56,17 @@ export default function AdminAppointmentsScreen() {
   const updateStatusMutation = useMutation(api.appointments.updateStatus);
   const rescheduleMutation = useMutation(api.appointments.reschedule);
   const updateAppointmentMutation = useMutation(api.appointments.update);
+  const updateTravelFeeMutation = useMutation(api.appointments.updateTravelFee);
+  const applyWorkAdjustmentMutation = useMutation(
+    api.appointments.applyWorkAdjustment,
+  );
+  const deleteAppointmentMutation = useMutation(
+    api.appointments.deleteAppointment,
+  );
+  const retryInvoiceMutation = useMutation(
+    api.appointments.retryInvoiceGeneration,
+  );
+  const allServices = useQuery(api.services.list, isAdmin ? {} : "skip");
   const generatePhotoUploadUrl = useMutation(
     api.appointments.generateAppointmentPhotoUploadUrl,
   );
@@ -69,11 +80,36 @@ export default function AdminAppointmentsScreen() {
   const [rescheduleTime, setRescheduleTime] = React.useState("");
   const [appointmentNotes, setAppointmentNotes] = React.useState("");
   const [locationNotes, setLocationNotes] = React.useState("");
+  const [travelFeeInput, setTravelFeeInput] = React.useState("");
+  const [adjServiceIds, setAdjServiceIds] = React.useState<Id<"services">[]>([]);
+  const [adjReason, setAdjReason] = React.useState("");
+  const [isApplyingAdj, setIsApplyingAdj] = React.useState(false);
+  const [isSavingTravel, setIsSavingTravel] = React.useState(false);
   const [isSavingAppointment, setIsSavingAppointment] = React.useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = React.useState(false);
   const appointmentDetails = useQuery(
     api.appointments.getByIdWithDetails,
     selectedAppointment ? { appointmentId: selectedAppointment._id } : "skip",
+  );
+  const adjustments = useQuery(
+    api.appointments.listAdjustments,
+    isAdmin && selectedAppointment
+      ? { appointmentId: selectedAppointment._id }
+      : "skip",
+  );
+  const adjPreview = useQuery(
+    api.appointments.previewWorkAdjustment,
+    isAdmin &&
+      selectedAppointment &&
+      adjServiceIds.length > 0 &&
+      (selectedAppointment.vehicleIds?.length ?? 0) > 0
+      ? {
+          appointmentId: selectedAppointment._id,
+          vehicleIds: selectedAppointment.vehicleIds,
+          serviceIds: adjServiceIds,
+          reason: adjReason.trim() || "Preview",
+        }
+      : "skip",
   );
 
   React.useEffect(() => {
@@ -82,7 +118,95 @@ export default function AdminAppointmentsScreen() {
     setRescheduleTime(selectedAppointment.scheduledTime ?? "");
     setAppointmentNotes(selectedAppointment.notes ?? "");
     setLocationNotes(selectedAppointment.location?.notes ?? "");
+    setTravelFeeInput(String(selectedAppointment.travelFee ?? 0));
+    setAdjServiceIds(selectedAppointment.serviceIds ?? []);
+    setAdjReason("");
   }, [selectedAppointment]);
+
+  const handleSaveTravelFee = async () => {
+    if (!selectedAppointment) return;
+    const fee = Number(travelFeeInput);
+    if (!Number.isFinite(fee) || fee < 0) {
+      Alert.alert("Invalid fee", "Enter a valid non-negative travel fee.");
+      return;
+    }
+    setIsSavingTravel(true);
+    try {
+      await updateTravelFeeMutation({
+        appointmentId: selectedAppointment._id,
+        travelFee: fee,
+      });
+      Alert.alert("Travel fee updated", `Travel fee set to $${fee.toFixed(2)}.`);
+    } catch (err) {
+      Alert.alert(
+        "Could not update travel fee",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsSavingTravel(false);
+    }
+  };
+
+  const handleApplyAdjustment = async () => {
+    if (!selectedAppointment || adjServiceIds.length === 0) return;
+    if (!adjReason.trim()) {
+      Alert.alert("Reason required", "Enter a short reason for the work adjustment.");
+      return;
+    }
+    setIsApplyingAdj(true);
+    try {
+      const res = await applyWorkAdjustmentMutation({
+        appointmentId: selectedAppointment._id,
+        vehicleIds: selectedAppointment.vehicleIds ?? [],
+        serviceIds: adjServiceIds,
+        reason: adjReason.trim(),
+      });
+      setAdjReason("");
+      Alert.alert(
+        "Adjustment applied",
+        `Invoice action: ${res.invoiceAction.replace(/_/g, " ")}.`,
+      );
+    } catch (err) {
+      Alert.alert(
+        "Could not apply adjustment",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsApplyingAdj(false);
+    }
+  };
+
+  const handleDeleteAppointment = () => {
+    if (!selectedAppointment) return;
+    Alert.alert(
+      "Delete appointment?",
+      "This removes the appointment permanently if it has no paid invoices.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setIsUpdatingStatus(true);
+            try {
+              await deleteAppointmentMutation({
+                appointmentId: selectedAppointment._id,
+              });
+              setSelectedAppointment(null);
+              Alert.alert("Deleted", "Appointment removed.");
+            } catch (err) {
+              Alert.alert(
+                "Could not delete",
+                err instanceof Error ? err.message : "Try again.",
+              );
+            } finally {
+              setIsUpdatingStatus(false);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   const filteredAppointments = (appointments || []).filter((apt: any) => {
     if (filterStatus !== "all" && apt.status !== filterStatus) return false;
@@ -504,6 +628,131 @@ export default function AdminAppointmentsScreen() {
               </ScrollView>
             </View>
 
+            {/* Travel Fee & Work Adjustments */}
+            <View className="gap-2 rounded-xl border border-border p-3">
+              <Text className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Travel Fee ($)
+              </Text>
+              <View className="flex-row gap-2">
+                <Input
+                  value={travelFeeInput}
+                  onChangeText={setTravelFeeInput}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                  className="flex-1"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onPress={handleSaveTravelFee}
+                  disabled={isSavingTravel}
+                >
+                  <Text className="text-xs font-semibold">
+                    {isSavingTravel ? "Saving..." : "Update"}
+                  </Text>
+                </Button>
+              </View>
+            </View>
+
+            <View className="gap-2 rounded-xl border border-border p-3">
+              <Text className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                On-Site Work Adjustment
+              </Text>
+              <View className="flex-row flex-wrap gap-1.5">
+                {(allServices ?? []).map((svc: any) => {
+                  const active = adjServiceIds.includes(svc._id);
+                  return (
+                    <Pressable
+                      key={svc._id}
+                      onPress={() =>
+                        setAdjServiceIds((prev) =>
+                          active
+                            ? prev.filter((id) => id !== svc._id)
+                            : [...prev, svc._id],
+                        )
+                      }
+                      className={`rounded-full border px-2.5 py-1 ${
+                        active
+                          ? "border-accent bg-accent/15"
+                          : "border-border bg-card"
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-semibold ${
+                          active ? "text-accent" : "text-muted-foreground"
+                        }`}
+                      >
+                        {svc.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {adjPreview ? (
+                <Text className="text-xs font-semibold text-foreground">
+                  New total: ${(adjPreview.newTotalPrice ?? 0).toFixed(2)} (
+                  {(adjPreview.priceDelta ?? 0) >= 0 ? "+" : ""}$
+                  {(adjPreview.priceDelta ?? 0).toFixed(2)})
+                </Text>
+              ) : null}
+              <Input
+                value={adjReason}
+                onChangeText={setAdjReason}
+                placeholder="Reason (e.g. upgraded to Deep Reset on site)"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={handleApplyAdjustment}
+                disabled={isApplyingAdj || adjServiceIds.length === 0}
+              >
+                <Text className="text-xs font-semibold">
+                  {isApplyingAdj ? "Applying..." : "Apply Work Adjustment"}
+                </Text>
+              </Button>
+              {adjustments?.length ? (
+                <View className="gap-1 border-t border-border pt-2">
+                  {adjustments.slice(0, 3).map((a: any) => (
+                    <Text key={a._id} className="text-[11px] text-muted-foreground">
+                      • {a.reason} ({a.priceDelta >= 0 ? "+" : ""}$
+                      {(a.priceDelta ?? 0).toFixed(2)})
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+
+            {appointmentDetails?.invoice &&
+            appointmentDetails.invoice.depositPaid &&
+            !appointmentDetails.invoice.stripeInvoiceId ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={async () => {
+                  const inv = appointmentDetails?.invoice;
+                  if (!inv) return;
+                  try {
+                    await retryInvoiceMutation({
+                      invoiceId: inv._id,
+                    });
+                    Alert.alert(
+                      "Retry queued",
+                      "Stripe invoice generation has been re-scheduled.",
+                    );
+                  } catch (err) {
+                    Alert.alert(
+                      "Could not retry",
+                      err instanceof Error ? err.message : "Try again.",
+                    );
+                  }
+                }}
+              >
+                <Text className="text-xs font-semibold">
+                  Retry Stripe Invoice Generation
+                </Text>
+              </Button>
+            ) : null}
+
             {/* Quick Status Transitions */}
             <View className="gap-2 pt-2">
               <Text className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -559,6 +808,18 @@ export default function AdminAppointmentsScreen() {
                   </Button>
                 ) : null}
               </View>
+
+              <Button
+                variant="destructive"
+                size="sm"
+                onPress={handleDeleteAppointment}
+                disabled={isUpdatingStatus}
+                className="mt-1"
+              >
+                <Text className="text-xs font-bold text-white">
+                  Delete Appointment
+                </Text>
+              </Button>
             </View>
           </ScrollView>
         ) : null}

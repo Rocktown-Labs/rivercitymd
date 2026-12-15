@@ -46,8 +46,61 @@ type WalletCard = {
 
 export default function GiftCardsWalletScreen() {
   const wallet = useQuery(api.giftCards.getMyGiftCards);
+  const currentUser = useQuery(api.users.getCurrentUser);
   const claimPending = useMutation(api.giftCards.claimPendingForCurrentUser);
   const claimByCode = useAction(api.giftCards.claimByCode);
+  const createPurchase = useAction(api.giftCards.createPurchase);
+
+  const [buyOpen, setBuyOpen] = React.useState(false);
+  const [buyAmount, setBuyAmount] = React.useState(100);
+  const [buyDelivery, setBuyDelivery] = React.useState<"self" | "email" | "print">("email");
+  const [buyRecipientName, setBuyRecipientName] = React.useState("");
+  const [buyRecipientEmail, setBuyRecipientEmail] = React.useState("");
+  const [buyMessage, setBuyMessage] = React.useState("");
+  const [buyPin, setBuyPin] = React.useState("");
+  const [isBuying, setIsBuying] = React.useState(false);
+
+  const handleBuyGiftCard = async () => {
+    const pName = currentUser?.name || "Customer";
+    const pEmail = currentUser?.email || "";
+    if (!pEmail) {
+      Alert.alert("Missing email", "Add an email to your profile before purchasing.");
+      return;
+    }
+    if (buyDelivery === "email" && !buyRecipientEmail.trim()) {
+      Alert.alert("Recipient email", "Enter the recipient's email or pick Print/Self.");
+      return;
+    }
+    if (buyPin.trim() && !/^\d{4}$/.test(buyPin.trim())) {
+      Alert.alert("Invalid PIN", "PIN must be 4 digits.");
+      return;
+    }
+    setIsBuying(true);
+    try {
+      const res = await createPurchase({
+        amount: buyAmount,
+        deliveryMethod: buyDelivery,
+        purchaserName: pName,
+        purchaserEmail: pEmail,
+        recipientName:
+          buyDelivery === "self" ? undefined : buyRecipientName.trim() || undefined,
+        recipientEmail:
+          buyDelivery === "email" ? buyRecipientEmail.trim() : undefined,
+        message: buyMessage.trim() || undefined,
+        pin: buyPin.trim() || undefined,
+        origin: SITE_URL,
+      });
+      setBuyOpen(false);
+      await Linking.openURL(res.url);
+    } catch (err) {
+      Alert.alert(
+        "Could not start checkout",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsBuying(false);
+    }
+  };
 
   const [tab, setTab] = React.useState<"owned" | "purchased">("owned");
   const [code, setCode] = React.useState("");
@@ -137,7 +190,7 @@ export default function GiftCardsWalletScreen() {
         <View className="mt-5 flex-row gap-2.5">
           <Button
             className="flex-1 flex-row items-center justify-center gap-2 bg-[#c9a227]"
-            onPress={() => Linking.openURL(`${SITE_URL}/gift-cards`)}
+            onPress={() => setBuyOpen(true)}
           >
             <Gift size={16} color="#141210" />
             <Text className="text-sm font-bold text-[#141210]">Buy a Gift Card</Text>
@@ -315,6 +368,92 @@ export default function GiftCardsWalletScreen() {
           }
         />
       )}
+
+      {/* Buy Gift Card Modal */}
+      <Modal
+        visible={buyOpen}
+        onClose={() => setBuyOpen(false)}
+        title="Buy a Gift Card"
+        description="Choose an amount and delivery method. Checkout opens securely via Stripe."
+      >
+        <ScrollView className="max-h-[460px]">
+          <View className="gap-3 pb-2">
+            <View className="flex-row flex-wrap gap-2">
+              {[100, 200, 300, 400, 500].map((amt) => (
+                <Pressable
+                  key={amt}
+                  onPress={() => setBuyAmount(amt)}
+                  className={`rounded-xl border px-3.5 py-2 ${
+                    buyAmount === amt
+                      ? "border-[#c9a227] bg-[#c9a227]/15"
+                      : "border-border bg-card"
+                  }`}
+                >
+                  <Text className="text-xs font-bold">${amt}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View className="flex-row gap-1.5">
+              {(
+                [
+                  { id: "email", label: "Email" },
+                  { id: "print", label: "Print" },
+                  { id: "self", label: "Myself" },
+                ] as const
+              ).map((opt) => (
+                <Pressable
+                  key={opt.id}
+                  onPress={() => setBuyDelivery(opt.id)}
+                  className={`flex-1 items-center rounded-xl border py-2 ${
+                    buyDelivery === opt.id
+                      ? "border-[#c9a227] bg-[#c9a227]/15"
+                      : "border-border bg-card"
+                  }`}
+                >
+                  <Text className="text-xs font-bold">{opt.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {buyDelivery !== "self" ? (
+              <Input
+                label="Recipient Name (optional)"
+                value={buyRecipientName}
+                onChangeText={setBuyRecipientName}
+                placeholder="Their name"
+              />
+            ) : null}
+            {buyDelivery === "email" ? (
+              <Input
+                label="Recipient Email"
+                value={buyRecipientEmail}
+                onChangeText={setBuyRecipientEmail}
+                placeholder="them@example.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            ) : null}
+            <Input
+              label="Personal Note (optional)"
+              value={buyMessage}
+              onChangeText={setBuyMessage}
+              placeholder="Enjoy a spotless car!"
+            />
+            <Input
+              label="4-Digit PIN (optional)"
+              value={buyPin}
+              onChangeText={(v) => setBuyPin(v.replace(/\D/g, "").slice(0, 4))}
+              keyboardType="number-pad"
+              maxLength={4}
+              placeholder="Optional PIN"
+            />
+            <Button onPress={handleBuyGiftCard} disabled={isBuying}>
+              <Text className="font-bold text-primary-foreground">
+                {isBuying ? "Starting checkout..." : `Continue to Stripe — $${buyAmount}`}
+              </Text>
+            </Button>
+          </View>
+        </ScrollView>
+      </Modal>
 
       {/* Reveal Code Modal */}
       <Modal

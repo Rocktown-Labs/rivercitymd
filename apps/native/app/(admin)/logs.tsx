@@ -1,8 +1,8 @@
 import * as React from "react";
-import { Alert, Pressable, ScrollView, View } from "react-native";
+import { Alert, Linking, Pressable, ScrollView, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import {
   ArrowLeft,
   Camera,
@@ -47,6 +47,97 @@ export default function AdminTripLogsScreen() {
   const createReceiptUploadUrl = useMutation(api.tripLogs.createReceiptUploadUrl);
   const attachReceipt = useMutation(api.tripLogs.attachReceipt);
   const removeReceipt = useMutation(api.tripLogs.removeReceipt);
+  const createManualDraft = useMutation(api.tripLogs.createManualDraft);
+  const calculateRoute = useAction(api.tripLogs.calculateRoute);
+  const exportMonthlyCsv = useAction(api.tripLogs.exportMonthlyCsv);
+  const backfillDrafts = useAction(
+    api.tripLogs.backfillCompletedAppointmentDrafts,
+  );
+
+  const [manualOpen, setManualOpen] = React.useState(false);
+  const [mDate, setMDate] = React.useState(
+    () => new Date().toISOString().split("T")[0],
+  );
+  const [mPurpose, setMPurpose] = React.useState("");
+  const [mStartAddr, setMStartAddr] = React.useState("");
+  const [mStopAddr, setMStopAddr] = React.useState("");
+  const [mMiles, setMMiles] = React.useState("");
+  const [isCreatingManual, setIsCreatingManual] = React.useState(false);
+  const [isExporting, setIsExporting] = React.useState(false);
+  const [isCalculatingRoute, setIsCalculatingRoute] = React.useState(false);
+
+  const handleCreateManualDraft = async () => {
+    if (!mPurpose.trim() || !mStartAddr.trim() || !mStopAddr.trim()) {
+      Alert.alert("Missing fields", "Enter purpose, start address, and stop address.");
+      return;
+    }
+    setIsCreatingManual(true);
+    try {
+      const parsed = Number(mMiles);
+      await createManualDraft({
+        logDate: mDate.trim(),
+        businessPurpose: mPurpose.trim(),
+        start: { addressLabel: mStartAddr.trim() },
+        stops: [{ addressLabel: mStopAddr.trim() }],
+        mileage: {
+          mileageSource: "manual",
+          finalMiles: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+        },
+      });
+      setManualOpen(false);
+      setMPurpose("");
+      setMStartAddr("");
+      setMStopAddr("");
+      setMMiles("");
+      Alert.alert("Created", "Manual trip log draft created.");
+    } catch (err) {
+      Alert.alert(
+        "Could not create trip log",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsCreatingManual(false);
+    }
+  };
+
+  const handleExportCsv = async () => {
+    setIsExporting(true);
+    try {
+      const now = new Date();
+      const fromDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+      const toDate = now.toISOString().split("T")[0];
+      const res = await exportMonthlyCsv({ fromDate, toDate });
+      await Linking.openURL(res.url);
+    } catch (err) {
+      Alert.alert(
+        "Export failed",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleCalculateRoute = async () => {
+    if (!detail) return;
+    setIsCalculatingRoute(true);
+    try {
+      const res = await calculateRoute({
+        tripLogId: detail._id,
+        start: detail.start,
+        stops: detail.stops,
+      });
+      setManualMiles(String(res.finalMiles));
+      Alert.alert("Route calculated", `Calculated ${res.finalMiles.toFixed(1)} miles.`);
+    } catch (err) {
+      Alert.alert(
+        "Route calculation failed",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsCalculatingRoute(false);
+    }
+  };
 
   // Draft edit fields
   const [purpose, setPurpose] = React.useState("");
@@ -224,6 +315,35 @@ export default function AdminTripLogsScreen() {
         description="Log mileage, add fuel or supply expenses, and attach receipt photos."
       />
 
+      <View className="flex-row flex-wrap gap-2">
+        <Button size="sm" onPress={() => setManualOpen(true)}>
+          <Text className="text-xs font-bold text-primary-foreground">
+            + Manual Log
+          </Text>
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={isExporting}
+          onPress={handleExportCsv}
+        >
+          <Text className="text-xs font-semibold">
+            {isExporting ? "Exporting..." : "Export Month CSV"}
+          </Text>
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onPress={() =>
+            void backfillDrafts({})
+              .then(() => Alert.alert("Synced", "Completed appointments synced to trip logs."))
+              .catch((e) => Alert.alert("Error", e.message))
+          }
+        >
+          <Text className="text-xs font-semibold">Sync Completed</Text>
+        </Button>
+      </View>
+
       {tripLogs?.length ? (
         <View className="gap-3">
           {tripLogs.map((log: any) => {
@@ -314,14 +434,28 @@ export default function AdminTripLogsScreen() {
                   placeholder="0.0"
                 />
                 {isDraft ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onPress={handleSaveDraft}
-                    disabled={isSavingDraft}
-                  >
-                    <Text className="text-xs font-semibold">Save Draft</Text>
-                  </Button>
+                  <View className="flex-row gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="flex-1"
+                      onPress={handleSaveDraft}
+                      disabled={isSavingDraft}
+                    >
+                      <Text className="text-xs font-semibold">Save Draft</Text>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="flex-1"
+                      onPress={handleCalculateRoute}
+                      disabled={isCalculatingRoute}
+                    >
+                      <Text className="text-xs font-semibold">
+                        {isCalculatingRoute ? "Calculating..." : "Calc Route"}
+                      </Text>
+                    </Button>
+                  </View>
                 ) : null}
               </View>
 
@@ -493,6 +627,26 @@ export default function AdminTripLogsScreen() {
             </Text>
           </View>
         )}
+      </Modal>
+
+      {/* Manual Trip Log Modal */}
+      <Modal
+        visible={manualOpen}
+        onClose={() => setManualOpen(false)}
+        title="New Manual Trip Log"
+      >
+        <View className="gap-3">
+          <Input label="Date (YYYY-MM-DD)" value={mDate} onChangeText={setMDate} />
+          <Input label="Business Purpose" value={mPurpose} onChangeText={setMPurpose} placeholder="Supply pickup, client visit" />
+          <Input label="Start Address" value={mStartAddr} onChangeText={setMStartAddr} placeholder="Origin address" />
+          <Input label="Stop Address" value={mStopAddr} onChangeText={setMStopAddr} placeholder="Destination address" />
+          <Input label="Miles (optional)" value={mMiles} onChangeText={setMMiles} keyboardType="decimal-pad" placeholder="0" />
+          <Button onPress={handleCreateManualDraft} disabled={isCreatingManual}>
+            <Text className="font-bold text-primary-foreground">
+              {isCreatingManual ? "Creating..." : "Create Draft"}
+            </Text>
+          </Button>
+        </View>
       </Modal>
     </Screen>
   );

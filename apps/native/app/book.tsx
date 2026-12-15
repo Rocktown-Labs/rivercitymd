@@ -7,6 +7,7 @@ import {
   View,
 } from "react-native";
 import * as Linking from "expo-linking";
+import * as ImagePicker from "expo-image-picker";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { useAction, useMutation, useQuery } from "convex/react";
@@ -177,6 +178,100 @@ export default function BookScreen() {
     api.payments.validateBookingPromoCode,
   );
   const validateGiftCard = useAction(api.giftCards.validateForBooking);
+  const saveOutOfAreaRequest = useMutation(
+    api.bookingDrafts.saveOutOfAreaRequest,
+  );
+  const createBeforePhotoUploadUrl = useMutation(
+    api.bookingDrafts.createBeforePhotoUploadUrl,
+  );
+  const [isSubmittingOutOfArea, setIsSubmittingOutOfArea] = React.useState(false);
+  const [outOfAreaSubmitted, setOutOfAreaSubmitted] = React.useState(false);
+  const [beforePhotos, setBeforePhotos] = React.useState<
+    Array<{ key: string; fileName: string; contentType: string; sizeBytes: number }>
+  >([]);
+  const [isUploadingBeforePhoto, setIsUploadingBeforePhoto] = React.useState(false);
+
+  const handleUploadBeforePhoto = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(
+        "Permission required",
+        "Allow photo library access to attach a before photo.",
+      );
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      quality: 0.75,
+    });
+    if (picked.canceled || !picked.assets?.[0]) return;
+    const asset = picked.assets[0];
+    const fileName = asset.fileName || `before-${Date.now()}.jpg`;
+    const contentType = asset.mimeType || "image/jpeg";
+    setIsUploadingBeforePhoto(true);
+    try {
+      const { key, url } = await createBeforePhotoUploadUrl({
+        fileName,
+        contentType,
+      });
+      const res = await fetch(asset.uri);
+      const blob = await res.blob();
+      const put = await fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": contentType },
+        body: blob,
+      });
+      if (!put.ok) throw new Error("Upload failed.");
+      setBeforePhotos((prev) => [
+        ...prev,
+        { key, fileName, contentType, sizeBytes: blob.size || asset.fileSize || 0 },
+      ]);
+    } catch (err) {
+      Alert.alert(
+        "Photo upload failed",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsUploadingBeforePhoto(false);
+    }
+  };
+
+  const handleSubmitOutOfArea = async () => {
+    if (!currentUser) {
+      Alert.alert("Sign in required", "Sign in to submit an out-of-area request.");
+      return;
+    }
+    setIsSubmittingOutOfArea(true);
+    try {
+      await saveOutOfAreaRequest({
+        name: currentUser.name || "Customer",
+        email: currentUser.email || "",
+        phone: currentUser.phone || "",
+        smsOptIn,
+        address: {
+          street: address.street.trim(),
+          city: address.city.trim(),
+          state: address.state.trim().toUpperCase(),
+          zip: address.zip.trim(),
+          notes: address.notes?.trim() || undefined,
+        },
+        estimatedDistanceMiles: travelQuote?.distanceMiles,
+        estimatedTravelFee: travelQuote?.fee,
+      });
+      setOutOfAreaSubmitted(true);
+      Alert.alert(
+        "Request submitted",
+        "Our team will review your address and reach out with availability.",
+      );
+    } catch (err) {
+      Alert.alert(
+        "Could not submit request",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsSubmittingOutOfArea(false);
+    }
+  };
 
   const [step, setStep] = React.useState<1 | 2 | 3 | 4 | 5>(1);
   const [isLoading, setIsLoading] = React.useState(false);
@@ -899,6 +994,35 @@ export default function BookScreen() {
               />
             </CardContent>
           </Card>
+
+          {(travelQuote as any)?.isOutOfArea ||
+          (travelQuote as any)?.status === "out_of_area" ||
+          (travelQuote as any)?.outOfArea ? (
+            <Card className="border border-amber-500/40 bg-amber-500/10">
+              <CardContent className="gap-2.5 p-4">
+                <Text className="text-sm font-bold">
+                  Outside standard service radius
+                </Text>
+                <Text className="text-xs text-muted-foreground">
+                  Submit a quick request and we will review travel options for your location.
+                </Text>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isSubmittingOutOfArea || outOfAreaSubmitted}
+                  onPress={handleSubmitOutOfArea}
+                >
+                  <Text className="text-xs font-semibold">
+                    {outOfAreaSubmitted
+                      ? "Out-of-Area Request Sent"
+                      : isSubmittingOutOfArea
+                        ? "Submitting..."
+                        : "Request Out-of-Area Review"}
+                  </Text>
+                </Button>
+              </CardContent>
+            </Card>
+          ) : null}
 
           <Button
             size="lg"
@@ -1917,6 +2041,29 @@ export default function BookScreen() {
             {giftCardError ? (
               <Text className="text-xs text-destructive">{giftCardError}</Text>
             ) : null}
+          </View>
+
+          <View className="gap-2">
+            <Text className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              Before Photos (Optional)
+            </Text>
+            <View className="flex-row items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5">
+              <Text className="flex-1 text-xs text-muted-foreground">
+                {beforePhotos.length > 0
+                  ? `${beforePhotos.length} photo(s) attached for your detailer`
+                  : "Share interior or exterior photos ahead of your visit."}
+              </Text>
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={handleUploadBeforePhoto}
+                disabled={isUploadingBeforePhoto}
+              >
+                <Text className="text-xs font-semibold">
+                  {isUploadingBeforePhoto ? "Uploading..." : "Add Photo"}
+                </Text>
+              </Button>
+            </View>
           </View>
 
           {maintenanceEligibleVehicles.length > 0 ? (

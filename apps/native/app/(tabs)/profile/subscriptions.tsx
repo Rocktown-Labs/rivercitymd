@@ -1,7 +1,8 @@
 import * as React from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
-import { useAction, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@rivercitymd/backend/convex/_generated/api";
+import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 import {
   CalendarClock,
   CarFront,
@@ -16,6 +17,8 @@ import { Screen, ScreenHeader } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
 import { openBrowser } from "@/lib/browser";
@@ -31,7 +34,62 @@ function statusVariant(status: string) {
 export default function SubscriptionsScreen() {
   const subscriptions = useQuery(api.subscriptions.getByUser, { today: new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" }) });
   const createPortalSession = useAction(api.subscriptions.createCustomerPortalSession);
+  const cancelByCustomer = useMutation(api.subscriptions.cancelByCustomer);
+  const updateStartDate = useMutation(api.subscriptions.updateStartDateByCustomer);
   const [isOpeningPortal, setIsOpeningPortal] = React.useState(false);
+  const [editSubId, setEditSubId] = React.useState<Id<"subscriptions"> | null>(null);
+  const [newStartDate, setNewStartDate] = React.useState("");
+  const [newTime, setNewTime] = React.useState("");
+  const [isSavingSub, setIsSavingSub] = React.useState(false);
+
+  const handleCancelSubscription = (subscriptionId: Id<"subscriptions">) => {
+    Alert.alert(
+      "Cancel subscription?",
+      "Future scheduled visits for this plan will be cancelled.",
+      [
+        { text: "Keep Plan", style: "cancel" },
+        {
+          text: "Cancel Plan",
+          style: "destructive",
+          onPress: async () => {
+            setIsSavingSub(true);
+            try {
+              await cancelByCustomer({ subscriptionId });
+              Alert.alert("Cancelled", "Your subscription has been cancelled.");
+            } catch (err) {
+              Alert.alert(
+                "Could not cancel",
+                err instanceof Error ? err.message : "Try again.",
+              );
+            } finally {
+              setIsSavingSub(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleSaveStartDate = async () => {
+    if (!editSubId) return;
+    setIsSavingSub(true);
+    try {
+      await updateStartDate({
+        subscriptionId: editSubId,
+        startDate: newStartDate.trim() || undefined,
+        preferredTime: newTime.trim() || undefined,
+      });
+      setEditSubId(null);
+      Alert.alert("Updated", "Service date and time updated.");
+    } catch (err) {
+      Alert.alert(
+        "Could not update",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsSavingSub(false);
+    }
+  };
 
   const handleManageSubscription = async () => {
     setIsOpeningPortal(true);
@@ -118,20 +176,78 @@ export default function SubscriptionsScreen() {
                   </View>
                 </View>
 
-                <Button
-                  variant="outline"
-                  disabled={isOpeningPortal}
-                  onPress={() => void handleManageSubscription()}
-                  className="flex-row items-center justify-center gap-2"
-                >
-                  {isOpeningPortal ? <ActivityIndicator size="small" color={THEME.light.foreground} /> : <ExternalLink size={16} color={THEME.light.foreground} />}
-                  <Text className="font-semibold">Manage Billing</Text>
-                </Button>
+                <View className="gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={isOpeningPortal}
+                    onPress={() => void handleManageSubscription()}
+                    className="flex-row items-center justify-center gap-2"
+                  >
+                    {isOpeningPortal ? <ActivityIndicator size="small" color={THEME.light.foreground} /> : <ExternalLink size={16} color={THEME.light.foreground} />}
+                    <Text className="font-semibold">Manage Billing</Text>
+                  </Button>
+
+                  {subscription.status !== "cancelled" ? (
+                    <View className="flex-row gap-2">
+                      {subscription.status === "pending_payment" ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="flex-1"
+                          onPress={() => {
+                            setEditSubId(subscription._id);
+                            setNewStartDate(subscription.nextAppointmentDate ?? "");
+                            setNewTime(subscription.preferredTime ?? "09:00");
+                          }}
+                        >
+                          <Text className="text-xs font-semibold">Edit Date/Time</Text>
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="flex-1"
+                        disabled={isSavingSub}
+                        onPress={() => handleCancelSubscription(subscription._id)}
+                      >
+                        <Text className="text-xs font-semibold text-destructive">
+                          Cancel Plan
+                        </Text>
+                      </Button>
+                    </View>
+                  ) : null}
+                </View>
               </CardContent>
             </Card>
           ))}
         </View>
       )}
+
+      <Modal
+        visible={Boolean(editSubId)}
+        onClose={() => setEditSubId(null)}
+        title="Update Start Date & Time"
+      >
+        <View className="gap-3">
+          <Input
+            label="Start Date (YYYY-MM-DD)"
+            value={newStartDate}
+            onChangeText={setNewStartDate}
+            placeholder="2026-12-20"
+          />
+          <Input
+            label="Preferred Time (HH:MM)"
+            value={newTime}
+            onChangeText={setNewTime}
+            placeholder="09:00"
+          />
+          <Button onPress={handleSaveStartDate} disabled={isSavingSub}>
+            <Text className="font-bold text-primary-foreground">
+              {isSavingSub ? "Saving..." : "Save Schedule"}
+            </Text>
+          </Button>
+        </View>
+      </Modal>
     </Screen>
   );
 }

@@ -9,7 +9,8 @@ All notable changes to the River City Mobile Detailing project are documented in
 - Gift card code and PIN redemption in native online booking checkout (`/book`), including full-coverage gift card booking completion.
 - Native Admin Gift Cards management (`/(admin)/gift-cards`) with stats, search/filter, Stripe link & cash selling, resend email, balance adjustment, customer assignment, and voiding, plus gift card redemption on admin invoices (`/(admin)/payments`).
 - Interactive Admin Trip Logs workflow on mobile (`/(admin)/logs`) with draft mileage/purpose editing, expense lines, photo receipt uploads, and complete/reopen actions.
-- Admin Notification preferences (email, SMS, marketing, and recipient lists) in mobile Business Settings (`/(admin)/settings`).
+- Admin Notification preferences (email, SMS, marketing, and recipient lists) and Blocked Times / Time Off management in mobile Business Settings (`/(admin)/settings`).
+- Mobile Admin field parity: on-site Work Adjustments (preview, apply, history), Travel Fee editing, Retry Stripe Invoice generation, and appointment deletion (`/(admin)/appointments`); Create/Delete services (`/(admin)/services`); Admin Resend Checkout Link & Customer Cancel/Reschedule Start Date on subscriptions; Before-Photo uploads & Out-of-Area Request submission in native `/book`; In-App Gift Card Purchase, Dormancy Write-Off/Reinstate, and YTD Liability Reconciliation; Manual Trip Log creation, Route Calculation, Monthly CSV export, and Completed Appointment backfill; and Admin Campaigns & Abandoned Booking Recovery (`/(admin)/campaigns`).
 
 ## [v0.1.7] - 2026-11-19
 ### Fixed
