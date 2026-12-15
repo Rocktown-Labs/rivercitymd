@@ -69,7 +69,6 @@ export default function RootLayout() {
                     <Stack.Screen name="booking/resume" options={{ headerShown: false }} />
                     <Stack.Screen name="booking/claim" options={{ headerShown: false }} />
                     <Stack.Screen name="vehicles/[id]" options={{ headerShown: false }} />
-                    <Stack.Screen name="analytics" options={{ headerShown: false }} />
                     <Stack.Screen name="+not-found" />
                   </Stack>
                 </AuthGuard>

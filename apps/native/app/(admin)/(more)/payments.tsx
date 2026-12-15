@@ -4,7 +4,6 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import {
-  ArrowLeft,
   CheckCircle2,
   CreditCard,
   DollarSign,
@@ -17,7 +16,7 @@ import {
 import { api } from "@rivercitymd/backend/convex/_generated/api";
 import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 import { EmptyState } from "@/components/empty-state";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -207,21 +206,7 @@ export default function AdminPaymentsScreen() {
   );
 
   return (
-    <Screen>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.back()}
-        className="flex-row items-center gap-1.5 self-start active:opacity-70"
-      >
-        <ArrowLeft size={18} color={THEME.light.foreground} />
-        <Text className="text-sm font-semibold">More Menu</Text>
-      </Pressable>
-
-      <ScreenHeader
-        eyebrow="Billing"
-        title="Payments & Invoices"
-        description="Track customer invoices, payment statuses, and collected deposits."
-      />
+    <Screen native>
 
       <Input
         placeholder="Search by invoice # or customer name"

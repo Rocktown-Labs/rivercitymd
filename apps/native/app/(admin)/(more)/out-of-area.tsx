@@ -3,10 +3,10 @@ import { Alert, Linking, Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery } from "convex/react";
 import { router } from "expo-router";
 import { api } from "@rivercitymd/backend/convex/_generated/api";
-import { ArrowLeft, CheckCircle2, Mail, MapPinned, MessageSquare, Phone, X } from "lucide-react-native";
+import { CheckCircle2, Mail, MapPinned, MessageSquare, Phone, X } from "lucide-react-native";
 
 import { EmptyState } from "@/components/empty-state";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,21 +32,7 @@ export default function AdminOutOfAreaScreen() {
   };
 
   return (
-    <Screen>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.back()}
-        className="flex-row items-center gap-1.5 self-start active:opacity-70"
-      >
-        <ArrowLeft size={18} color={THEME.light.foreground} />
-        <Text className="text-sm font-semibold">More Menu</Text>
-      </Pressable>
-
-      <ScreenHeader
-        eyebrow="Coverage"
-        title="Out-of-Area Requests"
-        description="Leads and special requests outside primary service boundaries."
-      />
+    <Screen native>
 
       {requests?.length ? (
         <View className="gap-3">

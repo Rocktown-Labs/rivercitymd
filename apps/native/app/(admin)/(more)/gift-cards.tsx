@@ -3,7 +3,6 @@ import { Alert, Linking, Pressable, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
-  ArrowLeft,
   Banknote,
   CreditCard,
   Gift,
@@ -18,7 +17,7 @@ import { api } from "@rivercitymd/backend/convex/_generated/api";
 import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 import { EmptyState } from "@/components/empty-state";
 import { GiftCardVisual } from "@/components/gift-cards/gift-card-visual";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -251,16 +250,8 @@ export default function AdminGiftCardsScreen() {
   }, [customerSearch, customers]);
 
   return (
-    <Screen>
+    <Screen native>
       <View className="flex-row items-center justify-between">
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.back()}
-          className="flex-row items-center gap-1.5 active:opacity-70"
-        >
-          <ArrowLeft size={18} color={THEME.light.foreground} />
-          <Text className="text-sm font-semibold">More Menu</Text>
-        </Pressable>
 
         <Button
           size="sm"
@@ -273,12 +264,6 @@ export default function AdminGiftCardsScreen() {
           </Text>
         </Button>
       </View>
-
-      <ScreenHeader
-        eyebrow="Administration"
-        title="Gift Cards"
-        description="Issue gift cards by Stripe link or cash, track liability, and manage balances."
-      />
 
       {/* Stats */}
       {stats ? (

@@ -6,8 +6,11 @@ import { Text } from "@/components/ui/text";
 export function Screen({
   children,
   scrollRef,
+  native,
 }: PropsWithChildren<{
   scrollRef?: React.RefObject<ScrollView | null>;
+  /** Screen sits under a native large-title header: tighter top and side spacing. */
+  native?: boolean;
 }>) {
   return (
     <ScrollView
@@ -16,7 +19,11 @@ export function Screen({
       contentInsetAdjustmentBehavior="automatic"
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
-      contentContainerStyle={{ gap: 24, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 140 }}
+      contentContainerStyle={
+        native
+          ? { gap: 22, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 120 }
+          : { gap: 24, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 140 }
+      }
     >
       {children}
     </ScrollView>

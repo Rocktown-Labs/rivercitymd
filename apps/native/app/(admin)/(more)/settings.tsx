@@ -4,7 +4,6 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { router } from "expo-router";
 import { Host, Switch as ExpoSwitch } from "@expo/ui";
 import {
-  ArrowLeft,
   Clock,
   CreditCard,
   Dog,
@@ -16,7 +15,7 @@ import {
 } from "lucide-react-native";
 
 import { api } from "@rivercitymd/backend/convex/_generated/api";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -354,16 +353,8 @@ export default function AdminSettingsScreen() {
   };
 
   return (
-    <Screen>
-      <View className="flex-row items-center justify-between">
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.back()}
-          className="flex-row items-center gap-1.5 active:opacity-70"
-        >
-          <ArrowLeft size={18} color={THEME.light.foreground} />
-          <Text className="text-sm font-semibold">More Menu</Text>
-        </Pressable>
+    <Screen native>
+      <View className="flex-row items-center justify-end">
         <Button
           variant={isEditing ? "outline" : "default"}
           size="sm"
@@ -380,12 +371,6 @@ export default function AdminSettingsScreen() {
           </Text>
         </Button>
       </View>
-
-      <ScreenHeader
-        eyebrow="Configuration"
-        title="Business Settings"
-        description="Manage your business profile, deposits, pet fees, and travel rules."
-      />
 
       <Card className="border border-border">
         <CardHeader className="flex-row items-center gap-3 pb-2">
