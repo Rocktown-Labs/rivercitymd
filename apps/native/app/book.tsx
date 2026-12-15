@@ -176,6 +176,7 @@ export default function BookScreen() {
   const validateBookingPromoCode = useAction(
     api.payments.validateBookingPromoCode,
   );
+  const validateGiftCard = useAction(api.giftCards.validateForBooking);
 
   const [step, setStep] = React.useState<1 | 2 | 3 | 4 | 5>(1);
   const [isLoading, setIsLoading] = React.useState(false);
@@ -238,6 +239,21 @@ export default function BookScreen() {
     "idle" | "checking" | "valid" | "invalid"
   >("idle");
   const [promoError, setPromoError] = React.useState<string | null>(null);
+  const [giftCardCodeInput, setGiftCardCodeInput] = React.useState("");
+  const [giftCardPin, setGiftCardPin] = React.useState("");
+  const [giftCardNeedsPin, setGiftCardNeedsPin] = React.useState(false);
+  const [giftCardStatus, setGiftCardStatus] = React.useState<
+    "idle" | "checking" | "valid" | "invalid"
+  >("idle");
+  const [giftCardError, setGiftCardError] = React.useState<string | null>(null);
+  const [appliedGiftCard, setAppliedGiftCard] = React.useState<{
+    giftCardId: string;
+    code: string;
+    codeLast4: string;
+    balance: number;
+    appliedAmount: number;
+    requiresPin: boolean;
+  } | null>(null);
 
   React.useEffect(() => {
     const optedIn =
@@ -563,7 +579,46 @@ export default function BookScreen() {
     setAppliedCoupon(null);
     setPromoStatus("idle");
     setPromoError(null);
+    setAppliedGiftCard(null);
+    setGiftCardStatus("idle");
+    setGiftCardError(null);
   }, [grandTotal]);
+
+  const handleApplyGiftCard = async () => {
+    const code = giftCardCodeInput.trim();
+    if (!code) return;
+    setGiftCardStatus("checking");
+    setGiftCardError(null);
+    try {
+      const result = await validateGiftCard({
+        code,
+        pin: giftCardPin.trim() || undefined,
+        orderAmount: Math.max(0, grandTotal - (appliedCoupon?.discountAmount ?? 0)),
+      });
+      if (result.requiresPin && !giftCardPin.trim()) {
+        setGiftCardNeedsPin(true);
+        setGiftCardStatus("idle");
+        setGiftCardError("Enter the 4-digit PIN for this gift card.");
+        return;
+      }
+      setGiftCardNeedsPin(result.requiresPin);
+      setAppliedGiftCard({
+        giftCardId: result.giftCardId,
+        code,
+        codeLast4: result.codeLast4,
+        balance: result.balance,
+        appliedAmount: result.appliedAmount,
+        requiresPin: result.requiresPin,
+      });
+      setGiftCardStatus("valid");
+    } catch (err) {
+      setAppliedGiftCard(null);
+      setGiftCardStatus("invalid");
+      setGiftCardError(
+        err instanceof Error ? err.message : "Could not validate that gift card.",
+      );
+    }
+  };
 
   const handleApplyPromoCode = async () => {
     const code = promoCodeInput.trim();
@@ -716,12 +771,21 @@ export default function BookScreen() {
       // authenticated native session instead of leaving the customer in Safari.
       const checkoutOrigin = Linking.createURL("");
       const checkoutRedirectUrl = Linking.createURL("booking/success");
-      const { url } = await createBookingCheckout({
+      const checkoutResult = await createBookingCheckout({
         draftId,
         origin: checkoutOrigin,
         couponCode: appliedCoupon?.code ?? "",
+        giftCardCode: appliedGiftCard?.code,
+        giftCardPin: appliedGiftCard && giftCardPin.trim() ? giftCardPin.trim() : undefined,
       });
 
+      if (checkoutResult.status === "completed" && checkoutResult.appointmentId) {
+        setIsLoading(false);
+        router.replace(`/appointments/${checkoutResult.appointmentId}`);
+        return;
+      }
+
+      const { url } = checkoutResult;
       if (!url) {
         throw new Error("Failed to create checkout session");
       }
@@ -1786,6 +1850,72 @@ export default function BookScreen() {
               <Text className="text-xs text-destructive">
                 {promoError ?? "That promo code is not valid."}
               </Text>
+            ) : null}
+          </View>
+
+          <View className="gap-2">
+            <Text className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              Gift card
+            </Text>
+            <View className="flex-row gap-2">
+              <Input
+                value={giftCardCodeInput}
+                onChangeText={(value) => {
+                  setGiftCardCodeInput(value.toUpperCase());
+                  setGiftCardStatus("idle");
+                  setGiftCardError(null);
+                  if (!value.trim()) {
+                    setAppliedGiftCard(null);
+                    setGiftCardNeedsPin(false);
+                  }
+                }}
+                placeholder="RC-XXXX-XXXX-XXXX-XXXX"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                className="flex-1"
+              />
+              <Button
+                variant="outline"
+                onPress={handleApplyGiftCard}
+                disabled={giftCardStatus === "checking" || !giftCardCodeInput.trim()}
+              >
+                <Text className="text-xs font-semibold">
+                  {giftCardStatus === "checking" ? "Checking..." : "Apply"}
+                </Text>
+              </Button>
+            </View>
+            {giftCardNeedsPin ? (
+              <Input
+                value={giftCardPin}
+                onChangeText={(value) =>
+                  setGiftCardPin(value.replace(/\D/g, "").slice(0, 4))
+                }
+                placeholder="4-digit PIN"
+                keyboardType="number-pad"
+                maxLength={4}
+              />
+            ) : null}
+            {appliedGiftCard ? (
+              <View className="flex-row items-center justify-between rounded-xl border border-[#c9a227]/40 bg-[#c9a227]/10 px-3 py-2">
+                <Text className="text-xs font-semibold text-foreground">
+                  Gift card •••• {appliedGiftCard.codeLast4} applied (-$
+                  {appliedGiftCard.appliedAmount.toFixed(2)})
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    setAppliedGiftCard(null);
+                    setGiftCardCodeInput("");
+                    setGiftCardPin("");
+                    setGiftCardNeedsPin(false);
+                    setGiftCardStatus("idle");
+                  }}
+                >
+                  <Text className="text-xs font-bold text-destructive">Remove</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {giftCardError ? (
+              <Text className="text-xs text-destructive">{giftCardError}</Text>
             ) : null}
           </View>
 

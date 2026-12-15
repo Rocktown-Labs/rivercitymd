@@ -6,6 +6,7 @@ export default function ProfileLayout() {
       <Stack.Screen name="index" />
       <Stack.Screen name="invoices" />
       <Stack.Screen name="subscriptions" />
+      <Stack.Screen name="gift-cards" />
     </Stack>
   );
 }

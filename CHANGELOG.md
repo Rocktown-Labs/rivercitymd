@@ -2,6 +2,15 @@
 
 All notable changes to the River City Mobile Detailing project are documented in this file, structured by releases and version numbers derived from the repository's git commit history.
 
+## [v0.1.8] - 2026-12-15
+### Added
+- Native Gift Card visual with Reanimated 3D flip and haptic feedback (`GiftCardVisual`).
+- Native customer Gift Card Wallet (`/(tabs)/profile/gift-cards`) with auto-claim, code + PIN redemption, code reveal, activity ledger, and print links, plus deep-link claim route (`/gift-cards/claim`).
+- Gift card code and PIN redemption in native online booking checkout (`/book`), including full-coverage gift card booking completion.
+- Native Admin Gift Cards management (`/(admin)/gift-cards`) with stats, search/filter, Stripe link & cash selling, resend email, balance adjustment, customer assignment, and voiding, plus gift card redemption on admin invoices (`/(admin)/payments`).
+- Interactive Admin Trip Logs workflow on mobile (`/(admin)/logs`) with draft mileage/purpose editing, expense lines, photo receipt uploads, and complete/reopen actions.
+- Admin Notification preferences (email, SMS, marketing, and recipient lists) in mobile Business Settings (`/(admin)/settings`).
+
 ## [v0.1.7] - 2026-11-19
 ### Fixed
 - Offer provider-backed similar model spellings in web and mobile vehicle lookup, preserving numeric identifiers and requiring the customer to choose a model before classification.

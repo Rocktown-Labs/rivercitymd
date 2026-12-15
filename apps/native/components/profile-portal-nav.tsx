@@ -2,7 +2,7 @@ import { Pressable, View } from "react-native";
 import { router, usePathname } from "expo-router";
 import { useQuery } from "convex/react";
 import { api } from "@rivercitymd/backend/convex/_generated/api";
-import { ArrowLeft, BriefcaseBusiness, FileText, UserRound } from "lucide-react-native";
+import { ArrowLeft, BriefcaseBusiness, FileText, Gift, UserRound } from "lucide-react-native";
 
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
@@ -12,6 +12,7 @@ const portalTabs = [
   { label: "Profile", icon: UserRound, path: "/profile" },
   { label: "Invoices", icon: FileText, path: "/profile/invoices" },
   { label: "Plans", icon: BriefcaseBusiness, path: "/profile/subscriptions" },
+  { label: "Gifts", icon: Gift, path: "/profile/gift-cards" },
 ] as const;
 
 export function ProfilePortalNav() {
@@ -23,7 +24,7 @@ export function ProfilePortalNav() {
 
   const goToPortalTab = (path: (typeof portalTabs)[number]["path"]) => {
     if (isAdmin) setViewMode("customer");
-    router.replace(path);
+    router.replace(path as any);
   };
 
   return (
