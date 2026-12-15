@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams, useRouter } from "next/navigation";
-import { useQuery } from "convex/react";
+import { useAction, useQuery } from "convex/react";
 import { useUser } from "@clerk/nextjs";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { api } from "@rivercitymd/backend/convex/_generated/api";
@@ -63,7 +63,11 @@ function BookingSuccessContent({
   const { isLoaded, isSignedIn } = auth;
   const token = searchParams.get("token");
   const draftContext = useQuery(api.bookingDrafts.getPublicContext, token ? { token } : "skip");
+  const confirmBookingCheckout = useAction(api.payments.confirmBookingCheckout);
   const [mounted, setMounted] = useState(false);
+  const [confirmState, setConfirmState] = useState<"confirming" | "pending" | "error">("confirming");
+  const draftLoaded = Boolean(draftContext);
+  const convertedUserId = draftContext?.convertedUserId;
 
   useEffect(() => {
     setMounted(true);
@@ -76,6 +80,34 @@ function BookingSuccessContent({
 
     router.replace(`/booking/claim?token=${token}`);
   }, [draftContext?.convertedUserId, isLoaded, isSignedIn, router, token]);
+
+  // Fallback when Stripe's webhook is slow or missing: ask the backend to check the
+  // Checkout Session itself (same as the native app). Converting updates draftContext,
+  // which triggers the redirect above.
+  useEffect(() => {
+    if (!token || !isLoaded || !isSignedIn || !draftLoaded || convertedUserId) {
+      return;
+    }
+
+    let isActive = true;
+    setConfirmState("confirming");
+    void (async () => {
+      try {
+        const result = await confirmBookingCheckout({ resumeToken: token });
+        if (isActive && !result.success) {
+          setConfirmState("pending");
+        }
+      } catch {
+        if (isActive) {
+          setConfirmState("error");
+        }
+      }
+    })();
+
+    return () => {
+      isActive = false;
+    };
+  }, [confirmBookingCheckout, convertedUserId, draftLoaded, isLoaded, isSignedIn, token]);
 
   const signInHref = token ? buildAuthHref("/sign-in", token, draftContext?.email) : "/sign-in";
   const signUpHref = token ? buildAuthHref("/sign-up", token, draftContext?.email) : "/sign-up";
@@ -104,10 +136,22 @@ function BookingSuccessContent({
         </CardHeader>
         <CardContent className="space-y-6">
           {mounted && token && isLoaded && isSignedIn ? (
-            <div className="flex items-center justify-center rounded-xl border bg-muted/40 px-4 py-6 text-muted-foreground">
-              <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-              You&apos;re already signed in. Finishing your booking...
-            </div>
+            confirmState === "confirming" ? (
+              <div className="flex items-center justify-center rounded-xl border bg-muted/40 px-4 py-6 text-muted-foreground">
+                <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+                You&apos;re already signed in. Finishing your booking...
+              </div>
+            ) : (
+              <div className="space-y-3 rounded-xl border bg-muted/40 px-4 py-5 text-center text-sm text-muted-foreground">
+                <p>
+                  Your payment went through. We&apos;re still confirming it with Stripe, and the
+                  appointment will show up in your dashboard as soon as it does.
+                </p>
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/dashboard">Go to my dashboard</Link>
+                </Button>
+              </div>
+            )
           ) : null}
 
           {token && draftContext === undefined ? (

@@ -2,6 +2,18 @@
 
 All notable changes to the River City Mobile Detailing project are documented in this file, structured by releases and version numbers derived from the repository's git commit history.
 
+## [v0.1.10] - 2026-12-15
+### Fixed
+- Show appointment dates in the local calendar day on the admin Overview "Upcoming Appointments" list and customer Reviews (they were one day early).
+- Show each booking payment option's own amount ("Pay Full Price Now" showed the deposit).
+- Run the `confirmBookingCheckout` fallback on the web booking success page so a slow or missing Stripe webhook no longer leaves signed-in customers stuck on "Finishing your booking...".
+- Stop flagging "Please select a time" as soon as a date is picked, and clear it when a time is chosen.
+- Reuse the customer's matching saved vehicle at checkout instead of creating a duplicate.
+- Stack the admin Appointments and Customers page headers on phones so the buttons no longer overlap the title.
+
+### Changed
+- Restyle the customer dashboard gift card wallet balance card to match the real black-and-gold gift card.
+
 ## [v0.1.9] - 2026-12-15
 ### Fixed
 - Compute future weekday dates dynamically in `packages/backend/convex/subscriptions.test.ts` so subscription tests remain deterministic over time.

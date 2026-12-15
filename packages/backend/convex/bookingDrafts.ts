@@ -334,6 +334,27 @@ function buildUpdatedNotificationPreferences(
   });
 }
 
+function normalizeVehicleText(value: string | undefined): string {
+  return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function normalizePlate(value: string | undefined): string {
+  return (value ?? "").replace(/[\s-]/g, "").toUpperCase();
+}
+
+// Same year, make and model, and the plates don't disagree (either one may be blank).
+function isSameVehicle(
+  saved: Pick<Doc<"vehicles">, "year" | "make" | "model" | "licensePlate">,
+  draftVehicle: { year: number; make: string; model: string; licensePlate?: string },
+): boolean {
+  if (saved.year !== draftVehicle.year) return false;
+  if (normalizeVehicleText(saved.make) !== normalizeVehicleText(draftVehicle.make)) return false;
+  if (normalizeVehicleText(saved.model) !== normalizeVehicleText(draftVehicle.model)) return false;
+  const savedPlate = normalizePlate(saved.licensePlate);
+  const draftPlate = normalizePlate(draftVehicle.licensePlate);
+  return !savedPlate || !draftPlate || savedPlate === draftPlate;
+}
+
 async function cancelScheduledDraftJobs(
   ctx: {
     scheduler: {
@@ -1610,18 +1631,44 @@ export const convertSuccessfulCheckout = internalMutation({
       sizeBytes: number;
       uploadedAt: number;
     }> = [];
+    // A customer who picks a saved vehicle in the booking form sends it as a draft
+    // vehicle; reuse their saved record instead of creating a duplicate.
+    const savedVehicles = await ctx.db
+      .query("vehicles")
+      .withIndex("by_user", (q) => q.eq("userId", user._id))
+      .take(100);
+    const claimedVehicleIds = new Set<Id<"vehicles">>(draft.existingVehicleIds);
     for (const draftVehicle of draft.draftVehicles) {
-      const vehicleId = await ctx.db.insert("vehicles", {
-        userId: user._id,
-        year: draftVehicle.year,
-        make: draftVehicle.make,
-        model: draftVehicle.model,
-        vehicleTypeId: draftVehicle.vehicleTypeId,
-        classification: draftVehicle.classification,
-        size: draftVehicle.size,
-        color: draftVehicle.color,
-        licensePlate: draftVehicle.licensePlate,
-      });
+      const savedMatch = savedVehicles.find(
+        (saved) =>
+          !claimedVehicleIds.has(saved._id) &&
+          isSameVehicle(saved, draftVehicle),
+      );
+      let vehicleId: Id<"vehicles">;
+      if (savedMatch) {
+        vehicleId = savedMatch._id;
+        const fill: Partial<Doc<"vehicles">> = {};
+        if (!savedMatch.color && draftVehicle.color) fill.color = draftVehicle.color;
+        if (!savedMatch.licensePlate && draftVehicle.licensePlate) {
+          fill.licensePlate = draftVehicle.licensePlate;
+        }
+        if (Object.keys(fill).length > 0) {
+          await ctx.db.patch(vehicleId, fill);
+        }
+      } else {
+        vehicleId = await ctx.db.insert("vehicles", {
+          userId: user._id,
+          year: draftVehicle.year,
+          make: draftVehicle.make,
+          model: draftVehicle.model,
+          vehicleTypeId: draftVehicle.vehicleTypeId,
+          classification: draftVehicle.classification,
+          size: draftVehicle.size,
+          color: draftVehicle.color,
+          licensePlate: draftVehicle.licensePlate,
+        });
+      }
+      claimedVehicleIds.add(vehicleId);
       createdVehicleIds.push(vehicleId);
       const vehicleLabel = `${draftVehicle.year} ${draftVehicle.make} ${draftVehicle.model}`;
       for (const photo of draftVehicle.beforePhotos ?? []) {

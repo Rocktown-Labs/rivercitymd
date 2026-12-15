@@ -271,6 +271,89 @@ describe("bookingDrafts pricing validation", () => {
     expect(user?.notificationPreferences?.marketingEmails).toBe(true);
   });
 
+  test("reuses the customer's saved vehicle instead of creating a duplicate", async () => {
+    const t = convexTest(schema, modules);
+    await seedBookingSetup(t, {
+      includeBookableService: false,
+      includeDepositSettings: true,
+    });
+
+    const { serviceId, userId, savedVehicleId } = await t.run(async (ctx) => {
+      const serviceId = await ctx.db.insert("services", {
+        name: "Saved Vehicle Detail",
+        description: "Test detail",
+        basePrice: 100,
+        basePriceMedium: 100,
+        duration: 60,
+        serviceType: "standard",
+        isActive: true,
+      });
+      const userId = await ctx.db.insert("users", {
+        name: "Saved Vehicle Owner",
+        email: "saved-vehicle@example.com",
+        role: "client",
+        timesServiced: 0,
+        totalSpent: 0,
+        status: "active",
+        cancellationCount: 0,
+      });
+      const savedVehicleId = await ctx.db.insert("vehicles", {
+        userId,
+        year: 2022,
+        make: "TOYOTA",
+        model: "Tacoma",
+        size: "large",
+      });
+      return { serviceId, userId, savedVehicleId };
+    });
+
+    const booking = await t.action(api.bookingDrafts.createOrUpdate, {
+      name: "Saved Vehicle Owner",
+      email: "saved-vehicle@example.com",
+      phone: "555-0142",
+      address: {
+        street: "100 Main St",
+        city: "Little Rock",
+        state: "AR",
+        zip: "72201",
+      },
+      vehicles: [
+        {
+          year: 2022,
+          make: "Toyota",
+          model: "Tacoma",
+          size: "large",
+          color: "Silver",
+        },
+        {
+          year: 2019,
+          make: "Honda",
+          model: "Civic",
+          size: "small",
+        },
+      ],
+      serviceIds: [serviceId],
+      scheduledDate: "2026-08-03",
+      scheduledTime: "10:00",
+    });
+
+    const converted = await t.mutation(internal.bookingDrafts.convertSuccessfulCheckout, {
+      draftId: booking.draftId,
+    });
+
+    const { vehicles, appointment } = await t.run(async (ctx) => ({
+      vehicles: await ctx.db
+        .query("vehicles")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .collect(),
+      appointment: converted ? await ctx.db.get(converted.appointmentId) : null,
+    }));
+
+    expect(vehicles).toHaveLength(2);
+    expect(appointment?.vehicleIds).toContain(savedVehicleId);
+    expect(vehicles.find((vehicle) => vehicle._id === savedVehicleId)?.color).toBe("Silver");
+  });
+
   test("replaces the included service with the membership first month and includes recurring fees", async () => {
     const t = convexTest(schema, modules);
     await seedBookingSetup(t, { includeBookableService: false });

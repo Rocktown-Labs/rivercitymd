@@ -24,6 +24,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
+import { formatDateString } from "@/lib/time";
 
 type Service = {
   _id: Id<"services">;
@@ -267,11 +268,7 @@ export default function ReviewsClient({}: ReviewsClientProps) {
     return {
       service: serviceNames,
       vehicle: vehicleNames,
-      date: new Date(appointment.scheduledDate).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      }),
+      date: formatDateString(appointment.scheduledDate),
     };
   };
 
