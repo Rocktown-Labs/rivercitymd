@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Alert, Pressable, View } from "react-native";
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import {
@@ -31,6 +31,7 @@ export default function AdminSubscriptionsScreen() {
   const pauseSubscription = useMutation(api.subscriptions.pause);
   const resumeSubscription = useMutation(api.subscriptions.resume);
   const cancelSubscription = useMutation(api.subscriptions.cancel);
+  const resendCheckoutLink = useAction(api.subscriptions.resendCheckoutLink);
   const [actionId, setActionId] = React.useState<Id<"subscriptions"> | null>(
     null,
   );
@@ -144,6 +145,35 @@ export default function AdminSubscriptionsScreen() {
 
                 {subscription.status !== "cancelled" ? (
                   <View className="flex-row gap-2 border-t border-border pt-2.5">
+                    {subscription.status === "pending_payment" ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="flex-1 flex-row items-center justify-center gap-1.5"
+                        disabled={actionId === subscription._id}
+                        onPress={async () => {
+                          setActionId(subscription._id);
+                          try {
+                            await resendCheckoutLink({
+                              subscriptionId: subscription._id,
+                            });
+                            Alert.alert(
+                              "Link sent",
+                              "Checkout link resent to customer.",
+                            );
+                          } catch (err) {
+                            Alert.alert(
+                              "Could not resend",
+                              err instanceof Error ? err.message : "Try again.",
+                            );
+                          } finally {
+                            setActionId(null);
+                          }
+                        }}
+                      >
+                        <Text className="text-xs font-semibold">Resend Link</Text>
+                      </Button>
+                    ) : null}
                     {subscription.status === "active" ? (
                       <Button
                         variant="outline"

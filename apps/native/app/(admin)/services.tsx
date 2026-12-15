@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery } from "convex/react";
 import * as Haptics from "expo-haptics";
 import { Host, Switch as ExpoSwitch } from "@expo/ui";
-import { Clock, Search } from "lucide-react-native";
+import { Clock, Plus, Search, Trash2 } from "lucide-react-native";
 
 import { api } from "@rivercitymd/backend/convex/_generated/api";
 import type { Doc, Id } from "@rivercitymd/backend/convex/_generated/dataModel";
@@ -33,6 +33,78 @@ function toNumber(value: string, fallback = 0) {
 export default function AdminServicesScreen() {
   const services = useQuery(api.services.list, {});
   const updateServiceMutation = useMutation(api.services.update);
+  const createServiceMutation = useMutation(api.services.create);
+  const deleteServiceMutation = useMutation(api.services.deleteService);
+
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [newName, setNewName] = React.useState("");
+  const [newDesc, setNewDesc] = React.useState("");
+  const [newSmall, setNewSmall] = React.useState("150");
+  const [newMedium, setNewMedium] = React.useState("175");
+  const [newLarge, setNewLarge] = React.useState("200");
+  const [newDuration, setNewDuration] = React.useState("90");
+  const [newType, setNewType] = React.useState<"standard" | "addon" | "subscription">("standard");
+  const [isCreating, setIsCreating] = React.useState(false);
+
+  const handleCreateService = async () => {
+    if (!newName.trim() || !newDesc.trim()) {
+      Alert.alert("Missing details", "Enter a service name and description.");
+      return;
+    }
+    setIsCreating(true);
+    try {
+      await createServiceMutation({
+        name: newName.trim(),
+        description: newDesc.trim(),
+        basePriceSmall: toNumber(newSmall, 100),
+        basePriceMedium: toNumber(newMedium, 125),
+        basePriceLarge: toNumber(newLarge, 150),
+        duration: toNumber(newDuration, 60),
+        serviceType: newType,
+      });
+      setCreateOpen(false);
+      setNewName("");
+      setNewDesc("");
+      Alert.alert("Service created", "Added to your service catalog.");
+    } catch (err) {
+      Alert.alert(
+        "Could not create service",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  const handleDeleteService = () => {
+    if (!selectedService) return;
+    Alert.alert(
+      "Delete service?",
+      `Remove "${selectedService.name}"? Services already used on appointments cannot be deleted.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setIsUpdating(true);
+            try {
+              await deleteServiceMutation({ serviceId: selectedService._id });
+              setSelectedService(null);
+              Alert.alert("Deleted", "Service removed.");
+            } catch (err) {
+              Alert.alert(
+                "Could not delete",
+                err instanceof Error ? err.message : "Service may be in use.",
+              );
+            } finally {
+              setIsUpdating(false);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   const [activeCategory, setActiveCategory] = React.useState<string>("all");
   const [searchQuery, setSearchQuery] = React.useState("");
@@ -133,6 +205,19 @@ export default function AdminServicesScreen() {
         title="Services & Pricing"
         description="Manage detailing packages, add-ons, durations, and vehicle size pricing."
       />
+
+      <View className="flex-row items-center justify-end">
+        <Button
+          size="sm"
+          onPress={() => setCreateOpen(true)}
+          className="flex-row items-center gap-1.5"
+        >
+          <Plus size={14} color="#ffffff" />
+          <Text className="text-xs font-bold text-primary-foreground">
+            New Service
+          </Text>
+        </Button>
+      </View>
 
       <Input
         placeholder="Search services"
@@ -406,8 +491,56 @@ export default function AdminServicesScreen() {
                 {isUpdating ? "Saving..." : "Save Service"}
               </Text>
             </Button>
+            <Button
+              variant="destructive"
+              onPress={handleDeleteService}
+              disabled={isUpdating}
+              className="w-full flex-row items-center justify-center gap-2"
+            >
+              <Trash2 size={14} color="#ffffff" />
+              <Text className="font-bold text-white">Delete Service</Text>
+            </Button>
           </ScrollView>
         ) : null}
+      </Modal>
+
+      <Modal
+        visible={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="New Service"
+      >
+        <ScrollView className="max-h-[460px]">
+          <View className="gap-3 pb-2">
+            <Input label="Name" value={newName} onChangeText={setNewName} placeholder="Full Exterior Wash" />
+            <Input label="Description" value={newDesc} onChangeText={setNewDesc} placeholder="What's included" />
+            <View className="flex-row gap-1.5">
+              {(["standard", "addon", "subscription"] as const).map((t) => (
+                <Pressable
+                  key={t}
+                  onPress={() => setNewType(t)}
+                  className={`rounded-full border px-3 py-1 ${
+                    newType === t ? "border-accent bg-accent/15" : "border-border bg-card"
+                  }`}
+                >
+                  <Text className={`text-xs font-semibold capitalize ${newType === t ? "text-accent" : "text-muted-foreground"}`}>
+                    {t}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <View className="flex-row gap-2">
+              <View className="flex-1"><Input label="Small ($)" value={newSmall} onChangeText={setNewSmall} keyboardType="decimal-pad" /></View>
+              <View className="flex-1"><Input label="Med ($)" value={newMedium} onChangeText={setNewMedium} keyboardType="decimal-pad" /></View>
+              <View className="flex-1"><Input label="Large ($)" value={newLarge} onChangeText={setNewLarge} keyboardType="decimal-pad" /></View>
+            </View>
+            <Input label="Duration (minutes)" value={newDuration} onChangeText={setNewDuration} keyboardType="number-pad" />
+            <Button onPress={handleCreateService} disabled={isCreating}>
+              <Text className="font-bold text-primary-foreground">
+                {isCreating ? "Creating..." : "Create Service"}
+              </Text>
+            </Button>
+          </View>
+        </ScrollView>
       </Modal>
     </Screen>
   );

@@ -48,6 +48,36 @@ export default function AdminPaymentsScreen() {
   const removeDiscountFromInvoice = useAction(
     api.payments.removeDiscountFromInvoice,
   );
+  const applyGiftCardToInvoice = useAction(api.payments.applyGiftCardToInvoice);
+
+  const [giftCardCode, setGiftCardCode] = React.useState("");
+  const [giftCardPin, setGiftCardPin] = React.useState("");
+  const [isApplyingGiftCard, setIsApplyingGiftCard] = React.useState(false);
+
+  const handleApplyGiftCard = async () => {
+    if (!selectedInvoiceId || !giftCardCode.trim()) return;
+    setIsApplyingGiftCard(true);
+    try {
+      const result = await applyGiftCardToInvoice({
+        invoiceId: selectedInvoiceId,
+        code: giftCardCode.trim(),
+        pin: giftCardPin.trim() || undefined,
+      });
+      setGiftCardCode("");
+      setGiftCardPin("");
+      Alert.alert(
+        "Gift card applied",
+        `Applied $${result.appliedAmount.toFixed(2)}. Remaining balance: $${result.newRemainingBalance.toFixed(2)}.`,
+      );
+    } catch (err) {
+      Alert.alert(
+        "Could not apply gift card",
+        err instanceof Error ? err.message : "Check the code and PIN.",
+      );
+    } finally {
+      setIsApplyingGiftCard(false);
+    }
+  };
   const [isUpdating, setIsUpdating] = React.useState(false);
   const [isReissuing, setIsReissuing] = React.useState(false);
   const [isApplyingDiscount, setIsApplyingDiscount] = React.useState(false);
@@ -444,6 +474,40 @@ export default function AdminPaymentsScreen() {
                 </Button>
               </View>
             )}
+
+            {selectedInvoice.status !== "paid" ? (
+              <View className="gap-2 rounded-xl border border-border p-3">
+                <Text className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Apply Gift Card
+                </Text>
+                <Input
+                  value={giftCardCode}
+                  onChangeText={(val) => setGiftCardCode(val.toUpperCase())}
+                  placeholder="RC-XXXX-XXXX-XXXX-XXXX"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                />
+                <Input
+                  value={giftCardPin}
+                  onChangeText={(val) =>
+                    setGiftCardPin(val.replace(/\D/g, "").slice(0, 4))
+                  }
+                  placeholder="4-digit PIN (if required)"
+                  keyboardType="number-pad"
+                  maxLength={4}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onPress={handleApplyGiftCard}
+                  disabled={isApplyingGiftCard || !giftCardCode.trim()}
+                >
+                  <Text className="text-xs font-semibold">
+                    {isApplyingGiftCard ? "Applying..." : "Apply Gift Card"}
+                  </Text>
+                </Button>
+              </View>
+            ) : null}
 
             {canReissue ? (
               <Button

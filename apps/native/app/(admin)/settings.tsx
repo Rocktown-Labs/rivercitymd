@@ -92,6 +92,52 @@ export default function AdminSettingsScreen() {
     api.travelFeeSettings.validateOriginAndUpsert,
   );
 
+  const [blockRange] = React.useState(() => {
+    const now = new Date();
+    const start = now.toISOString().split("T")[0];
+    const end = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .split("T")[0];
+    return { startDate: start, endDate: end };
+  });
+  const timeBlocks = useQuery(api.availability.getBlockedTimes, blockRange);
+  const addTimeBlock = useMutation(api.availability.addTimeBlock);
+  const deleteTimeBlock = useMutation(api.availability.deleteTimeBlock);
+
+  const [blockDate, setBlockDate] = React.useState("");
+  const [blockStart, setBlockStart] = React.useState("09:00");
+  const [blockEnd, setBlockEnd] = React.useState("17:00");
+  const [blockReason, setBlockReason] = React.useState("");
+  const [blockType, setBlockType] = React.useState<"time_off" | "maintenance" | "other">("time_off");
+  const [isAddingBlock, setIsAddingBlock] = React.useState(false);
+
+  const handleAddTimeBlock = async () => {
+    if (!blockDate.trim() || !blockReason.trim()) {
+      Alert.alert("Missing fields", "Enter a date (YYYY-MM-DD) and reason.");
+      return;
+    }
+    setIsAddingBlock(true);
+    try {
+      await addTimeBlock({
+        date: blockDate.trim(),
+        startTime: blockStart.trim() || "09:00",
+        endTime: blockEnd.trim() || "17:00",
+        reason: blockReason.trim(),
+        type: blockType,
+      });
+      setBlockDate("");
+      setBlockReason("");
+      Alert.alert("Time blocked", "Blocked time added to schedule.");
+    } catch (err) {
+      Alert.alert(
+        "Could not block time",
+        err instanceof Error ? err.message : "Try again.",
+      );
+    } finally {
+      setIsAddingBlock(false);
+    }
+  };
+
   const [isEditing, setIsEditing] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
   const [hours, setHours] = React.useState<BusinessHour[]>(() =>
@@ -130,6 +176,11 @@ export default function AdminSettingsScreen() {
   const [midBuffer, setMidBuffer] = React.useState("30");
   const [longBuffer, setLongBuffer] = React.useState("45");
   const [travelActive, setTravelActive] = React.useState(true);
+  const [emailNotifications, setEmailNotifications] = React.useState(true);
+  const [smsNotifications, setSmsNotifications] = React.useState(true);
+  const [marketingEmails, setMarketingEmails] = React.useState(false);
+  const [adminEmailRecipients, setAdminEmailRecipients] = React.useState("");
+  const [adminSmsRecipients, setAdminSmsRecipients] = React.useState("");
 
   React.useEffect(() => {
     if (isEditing) return;
@@ -139,6 +190,21 @@ export default function AdminSettingsScreen() {
       setAddress(businessInfo.address ?? "");
       setCityStateZip(businessInfo.cityStateZip ?? "");
       setCountry(businessInfo.country ?? "US");
+      setEmailNotifications(
+        businessInfo.notificationSettings?.emailNotifications ?? true,
+      );
+      setSmsNotifications(
+        businessInfo.notificationSettings?.smsNotifications ?? true,
+      );
+      setMarketingEmails(
+        businessInfo.notificationSettings?.marketingEmails ?? false,
+      );
+      setAdminEmailRecipients(
+        (businessInfo.notificationSettings?.adminEmailRecipients ?? []).join(", "),
+      );
+      setAdminSmsRecipients(
+        (businessInfo.notificationSettings?.adminSmsRecipients ?? []).join(", "),
+      );
     }
     if (depositSettings) {
       setDepositAmount(String(depositSettings.amountPerVehicle ?? 50));
@@ -202,6 +268,15 @@ export default function AdminSettingsScreen() {
   const handleSave = async () => {
     setIsSaving(true);
     try {
+      const parsedEmails = adminEmailRecipients
+        .split(/[\n,]/)
+        .map((v) => v.trim())
+        .filter(Boolean);
+      const parsedSms = adminSmsRecipients
+        .split(/[\n,]/)
+        .map((v) => v.trim())
+        .filter(Boolean);
+
       await updateBusiness({
         id: businessInfo?._id,
         name: businessName.trim(),
@@ -209,6 +284,13 @@ export default function AdminSettingsScreen() {
         address: address.trim(),
         cityStateZip: cityStateZip.trim(),
         country: country.trim(),
+        notificationSettings: {
+          emailNotifications,
+          smsNotifications,
+          marketingEmails,
+          adminEmailRecipients: parsedEmails,
+          adminSmsRecipients: parsedSms,
+        },
       });
       await updateDeposit({
         amountPerVehicle: toNumber(depositAmount, 50),
@@ -680,6 +762,177 @@ export default function AdminSettingsScreen() {
                     </Text>
                   </View>
                 ))}
+            </View>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Blocked Times / Time Off */}
+      <Card className="border border-border">
+        <CardContent className="gap-3 p-4">
+          <Text className="text-sm font-bold">Blocked Times &amp; Time Off</Text>
+          {timeBlocks?.length ? (
+            <View className="gap-2">
+              {timeBlocks.map((tb: any) => (
+                <View
+                  key={tb._id}
+                  className="flex-row items-center justify-between rounded-xl border border-border px-3 py-2"
+                >
+                  <View className="flex-1 pr-2">
+                    <Text className="text-xs font-bold">
+                      {tb.date} · {tb.startTime}–{tb.endTime}
+                    </Text>
+                    <Text className="text-[11px] text-muted-foreground">
+                      {tb.reason} ({tb.type.replace("_", " ")})
+                    </Text>
+                  </View>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    onPress={() => void deleteTimeBlock({ timeBlockId: tb._id })}
+                  >
+                    <Text className="text-xs font-bold text-white">Remove</Text>
+                  </Button>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <Text className="text-xs text-muted-foreground">
+              No upcoming blocked times.
+            </Text>
+          )}
+
+          <View className="gap-2 border-t border-border pt-3">
+            <Text className="text-xs font-semibold">Block Date / Hours</Text>
+            <Input
+              label="Date (YYYY-MM-DD)"
+              value={blockDate}
+              onChangeText={setBlockDate}
+              placeholder="2026-12-25"
+            />
+            <View className="flex-row gap-2">
+              <View className="flex-1">
+                <Input
+                  label="Start"
+                  value={blockStart}
+                  onChangeText={setBlockStart}
+                  placeholder="09:00"
+                />
+              </View>
+              <View className="flex-1">
+                <Input
+                  label="End"
+                  value={blockEnd}
+                  onChangeText={setBlockEnd}
+                  placeholder="17:00"
+                />
+              </View>
+            </View>
+            <View className="flex-row gap-1.5">
+              {(["time_off", "maintenance", "other"] as const).map((t) => (
+                <Pressable
+                  key={t}
+                  onPress={() => setBlockType(t)}
+                  className={`rounded-full border px-3 py-1 ${
+                    blockType === t
+                      ? "border-accent bg-accent/15"
+                      : "border-border bg-card"
+                  }`}
+                >
+                  <Text
+                    className={`text-xs font-semibold capitalize ${
+                      blockType === t ? "text-accent" : "text-muted-foreground"
+                    }`}
+                  >
+                    {t.replace("_", " ")}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Input
+              label="Reason"
+              value={blockReason}
+              onChangeText={setBlockReason}
+              placeholder="Holiday, equipment maintenance, etc."
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              onPress={handleAddTimeBlock}
+              disabled={isAddingBlock}
+            >
+              <Text className="text-xs font-semibold">
+                {isAddingBlock ? "Adding..." : "Add Time Block"}
+              </Text>
+            </Button>
+          </View>
+        </CardContent>
+      </Card>
+
+      {/* Admin Notifications */}
+      <Card className="border border-border">
+        <CardContent className="gap-3 p-4">
+          <Text className="text-sm font-bold">Notifications</Text>
+          {isEditing ? (
+            <View className="gap-3">
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs font-semibold">Email Notifications</Text>
+                <Host matchContents>
+                  <Switch
+                    value={emailNotifications}
+                    onValueChange={setEmailNotifications}
+                  />
+                </Host>
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs font-semibold">SMS Notifications</Text>
+                <Host matchContents>
+                  <Switch
+                    value={smsNotifications}
+                    onValueChange={setSmsNotifications}
+                  />
+                </Host>
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs font-semibold">Marketing Emails</Text>
+                <Host matchContents>
+                  <Switch
+                    value={marketingEmails}
+                    onValueChange={setMarketingEmails}
+                  />
+                </Host>
+              </View>
+              <Input
+                label="Admin Email Recipients (comma-separated)"
+                value={adminEmailRecipients}
+                onChangeText={setAdminEmailRecipients}
+                placeholder="admin@rivercitymd.com"
+                autoCapitalize="none"
+              />
+              <Input
+                label="Admin SMS Recipients (comma-separated)"
+                value={adminSmsRecipients}
+                onChangeText={setAdminSmsRecipients}
+                placeholder="+15014547140"
+              />
+            </View>
+          ) : (
+            <View className="gap-1.5">
+              <Text className="text-xs text-muted-foreground">
+                Email alerts: {emailNotifications ? "On" : "Off"} · SMS alerts:{" "}
+                {smsNotifications ? "On" : "Off"} · Marketing:{" "}
+                {marketingEmails ? "On" : "Off"}
+              </Text>
+              {adminEmailRecipients ? (
+                <Text className="text-xs text-muted-foreground">
+                  Email list: {adminEmailRecipients}
+                </Text>
+              ) : null}
+              {adminSmsRecipients ? (
+                <Text className="text-xs text-muted-foreground">
+                  SMS list: {adminSmsRecipients}
+                </Text>
+              ) : null}
             </View>
           )}
         </CardContent>
