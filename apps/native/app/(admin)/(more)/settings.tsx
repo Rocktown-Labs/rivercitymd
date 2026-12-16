@@ -23,6 +23,8 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
+import { formatDay, formatTime } from "@/lib/format";
 
 function toNumber(value: string, fallback = 0) {
   const parsed = Number(value);
@@ -354,23 +356,15 @@ export default function AdminSettingsScreen() {
 
   return (
     <Screen native>
-      <View className="flex-row items-center justify-end">
-        <Button
-          variant={isEditing ? "outline" : "default"}
-          size="sm"
-          onPress={() => setIsEditing((value) => !value)}
-          className="flex-row items-center gap-1.5"
-        >
-          {isEditing ? (
-            <X size={14} color={THEME.light.foreground} />
-          ) : (
-            <Pencil size={14} color={THEME.light.primaryForeground} />
-          )}
-          <Text className={isEditing ? "font-semibold" : "font-bold text-primary-foreground"}>
-            {isEditing ? "Cancel" : "Edit"}
-          </Text>
-        </Button>
-      </View>
+      <HeaderActions
+        actions={[
+          {
+            sf: isEditing ? "xmark" : "square.and.pencil",
+            label: isEditing ? "Cancel editing" : "Edit settings",
+            onPress: () => setIsEditing((value) => !value),
+          },
+        ]}
+      />
 
       <Card className="border border-border">
         <CardHeader className="flex-row items-center gap-3 pb-2">
@@ -765,7 +759,7 @@ export default function AdminSettingsScreen() {
                 >
                   <View className="flex-1 pr-2">
                     <Text className="text-xs font-bold">
-                      {tb.date} · {tb.startTime}–{tb.endTime}
+                      {formatDay(tb.date)} · {formatTime(tb.startTime)}–{formatTime(tb.endTime)}
                     </Text>
                     <Text className="text-[11px] text-muted-foreground">
                       {tb.reason} ({tb.type.replace("_", " ")})

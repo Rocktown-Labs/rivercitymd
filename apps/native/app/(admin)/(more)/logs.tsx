@@ -24,6 +24,8 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
+import { formatDay } from "@/lib/format";
 
 const EXPENSE_CATEGORIES = ["Fuel", "Supplies", "Parking", "Tolls", "Other"] as const;
 
@@ -300,34 +302,20 @@ export default function AdminTripLogsScreen() {
   return (
     <Screen native>
 
-      <View className="flex-row flex-wrap gap-2">
-        <Button size="sm" onPress={() => setManualOpen(true)}>
-          <Text className="text-xs font-bold text-primary-foreground">
-            + Manual Log
-          </Text>
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={isExporting}
-          onPress={handleExportCsv}
-        >
-          <Text className="text-xs font-semibold">
-            {isExporting ? "Exporting..." : "Export Month CSV"}
-          </Text>
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onPress={() =>
-            void backfillDrafts({})
-              .then(() => Alert.alert("Synced", "Completed appointments synced to trip logs."))
-              .catch((e) => Alert.alert("Error", e.message))
-          }
-        >
-          <Text className="text-xs font-semibold">Sync Completed</Text>
-        </Button>
-      </View>
+      <HeaderActions
+        actions={[
+          {
+            sf: "arrow.triangle.2.circlepath",
+            label: "Sync completed appointments",
+            onPress: () =>
+              void backfillDrafts({})
+                .then(() => Alert.alert("Synced", "Completed appointments synced to trip logs."))
+                .catch((e) => Alert.alert("Error", e.message)),
+          },
+          { sf: "square.and.arrow.up", label: "Export month CSV", onPress: handleExportCsv, disabled: isExporting },
+          { sf: "plus", label: "Add a trip log", onPress: () => setManualOpen(true) },
+        ]}
+      />
 
       {tripLogs?.length ? (
         <View className="gap-3">
@@ -348,7 +336,7 @@ export default function AdminTripLogsScreen() {
                           "Trip Log"}
                       </Text>
                       <Text className="text-xs text-muted-foreground">
-                        {log.logDate}
+                        {formatDay(log.logDate)}
                       </Text>
                     </View>
                     <Badge

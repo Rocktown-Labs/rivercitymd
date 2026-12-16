@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
 
 type StripeCoupon = {
   id: string;
@@ -128,16 +129,7 @@ export default function AdminCouponsScreen() {
 
   return (
     <Screen native>
-      <View className="flex-row items-center justify-end">
-        <Button
-          size="sm"
-          onPress={() => setIsCreateOpen(true)}
-          className="flex-row items-center gap-1.5"
-        >
-          <Plus size={14} color={THEME.light.primaryForeground} />
-          <Text className="font-bold text-primary-foreground">New Coupon</Text>
-        </Button>
-      </View>
+      <HeaderActions actions={[{ sf: "plus", label: "New coupon", onPress: () => setIsCreateOpen(true) }]} />
 
       {isLoading ? (
         <View className="items-center gap-2 py-16">

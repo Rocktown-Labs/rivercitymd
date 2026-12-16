@@ -10,6 +10,7 @@ import { Screen } from "@/components/screen";
 import { Card, CardContent } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { formatDay } from "@/lib/format";
 
 export default function AdminReviewsScreen() {
   const currentUser = useQuery(api.users.getCurrentUser);
@@ -27,7 +28,7 @@ export default function AdminReviewsScreen() {
                 <View className="flex-row items-start justify-between">
                   <View className="flex-1 gap-0.5">
                     <Text className="font-bold text-base">{rev.user?.name || "Verified Customer"}</Text>
-                    <Text className="text-xs text-muted-foreground">{rev.appointment?.scheduledDate || "Past Service"}</Text>
+                    <Text className="text-xs text-muted-foreground">{rev.appointment?.scheduledDate ? formatDay(rev.appointment.scheduledDate) : "Past service"}</Text>
                   </View>
 
                   <View className="flex-row gap-0.5">

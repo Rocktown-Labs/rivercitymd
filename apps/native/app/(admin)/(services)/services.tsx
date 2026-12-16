@@ -17,6 +17,7 @@ import { Modal } from "@/components/ui/modal";
 import { Switch } from "@/components/ui/switch";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
 
 const CATEGORY_TABS = [
   { label: "All", value: "all" },
@@ -201,25 +202,9 @@ export default function AdminServicesScreen() {
   return (
     <Screen native>
 
-      <View className="flex-row items-center justify-end">
-        <Button
-          size="sm"
-          onPress={() => setCreateOpen(true)}
-          className="flex-row items-center gap-1.5"
-        >
-          <Plus size={14} color="#ffffff" />
-          <Text className="text-xs font-bold text-primary-foreground">
-            New Service
-          </Text>
-        </Button>
-      </View>
+      <HeaderActions actions={[{ sf: "plus", label: "New service", onPress: () => setCreateOpen(true) }]} />
 
-      <Input
-        placeholder="Search services"
-        value={searchQuery}
-        onChangeText={setSearchQuery}
-        leftIcon={<Search size={18} color={THEME.light.mutedForeground} />}
-      />
+      <HeaderSearch placeholder="Search services" onChange={setSearchQuery} />
 
       <ScrollView
         horizontal

@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from "react";
 import { ScrollView, View } from "react-native";
 
+import { CompactCardContext } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 
 export function Screen({
@@ -25,7 +26,7 @@ export function Screen({
           : { gap: 24, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 140 }
       }
     >
-      {children}
+      <CompactCardContext.Provider value={Boolean(native)}>{children}</CompactCardContext.Provider>
     </ScrollView>
   );
 }

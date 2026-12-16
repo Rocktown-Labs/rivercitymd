@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
 
 const SITE_URL = "https://rivercitymd.com";
 const PRESETS = [100, 200, 300, 400, 500];
@@ -251,19 +252,8 @@ export default function AdminGiftCardsScreen() {
 
   return (
     <Screen native>
-      <View className="flex-row items-center justify-between">
-
-        <Button
-          size="sm"
-          onPress={() => setSellOpen(true)}
-          className="flex-row items-center gap-1.5"
-        >
-          <Plus size={14} color="#ffffff" />
-          <Text className="text-xs font-bold text-primary-foreground">
-            Sell Card
-          </Text>
-        </Button>
-      </View>
+      <HeaderActions actions={[{ sf: "plus", label: "Sell a gift card", onPress: () => setSellOpen(true) }]} />
+      <HeaderSearch placeholder="Purchaser, recipient or last 4" onChange={setSearch} />
 
       {/* Stats */}
       {stats ? (
@@ -443,11 +433,6 @@ export default function AdminGiftCardsScreen() {
       {/* Search & Status Filter */}
       {viewTab === "cards" ? (
       <>
-      <Input
-        value={search}
-        onChangeText={setSearch}
-        placeholder="Search by purchaser, recipient, or last 4"
-      />
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View className="flex-row gap-2">

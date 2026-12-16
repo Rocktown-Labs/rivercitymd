@@ -24,6 +24,8 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
+import { formatDay, formatTime } from "@/lib/format";
 
 type InvoiceStatus = "draft" | "sent" | "paid" | "overdue";
 
@@ -90,7 +92,7 @@ export default function AdminPaymentsScreen() {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     const invNum = inv.invoiceNumber?.toLowerCase().includes(q);
-    const userMatch = inv.user?.name?.toLowerCase().includes(q);
+    const userMatch = inv.customer?.toLowerCase().includes(q);
     return invNum || userMatch;
   });
 
@@ -208,12 +210,7 @@ export default function AdminPaymentsScreen() {
   return (
     <Screen native>
 
-      <Input
-        placeholder="Search by invoice # or customer name"
-        value={searchQuery}
-        onChangeText={setSearchQuery}
-        leftIcon={<Search size={18} color={THEME.light.mutedForeground} />}
-      />
+      <HeaderSearch placeholder="Invoice # or customer" onChange={setSearchQuery} />
 
       {filtered.length ? (
         <View className="gap-3">
@@ -233,7 +230,7 @@ export default function AdminPaymentsScreen() {
                         #{inv.invoiceNumber}
                       </Text>
                       <Text className="text-xs text-muted-foreground">
-                        {inv.user?.name || "Customer"}
+                        {inv.customer || "Customer"}
                       </Text>
                     </View>
                     <Badge
@@ -251,7 +248,7 @@ export default function AdminPaymentsScreen() {
 
                   <View className="flex-row items-center justify-between border-t border-border pt-2.5">
                     <Text className="text-xs text-muted-foreground">
-                      Due {inv.dueDate}
+                      Due {formatDay(inv.dueDate)}
                     </Text>
                     <Text className="font-extrabold text-base text-accent">
                       ${inv.total?.toFixed(2) || "0.00"}
@@ -306,7 +303,7 @@ export default function AdminPaymentsScreen() {
               <View className="flex-row items-center justify-between">
                 <Text className="text-xs text-muted-foreground">Due date</Text>
                 <Text className="text-xs font-semibold">
-                  {selectedInvoice.dueDate}
+                  {formatDay(selectedInvoice.dueDate)}
                 </Text>
               </View>
               <View className="flex-row items-center justify-between">
@@ -347,8 +344,8 @@ export default function AdminPaymentsScreen() {
                   Appointment
                 </Text>
                 <Text className="text-sm font-semibold">
-                  {selectedInvoice.appointment.scheduledDate} ·{" "}
-                  {selectedInvoice.appointment.scheduledTime}
+                  {formatDay(selectedInvoice.appointment.scheduledDate)} ·{" "}
+                  {formatTime(selectedInvoice.appointment.scheduledTime)}
                 </Text>
                 <Text className="text-xs text-muted-foreground">
                   {selectedInvoice.appointment.services
