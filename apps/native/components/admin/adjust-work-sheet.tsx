@@ -147,7 +147,8 @@ export function AdjustWorkSheet({
   };
 
   const apply = () => {
-    if (!hasChanges) return;
+    // Never confirm without the real numbers in front of the operator.
+    if (!hasChanges || !preview) return;
     if (vehicleIds.length === 0 || !currentPackage) {
       Alert.alert("Pick a package", "Keep at least one vehicle and one package on the job.");
       return;
@@ -163,7 +164,7 @@ export function AdjustWorkSheet({
       : "The open invoice is updated to match.";
     Alert.alert(
       "Apply this change?",
-      `Total ${formatMoney(preview?.oldTotalPrice ?? 0)} → ${formatMoney(preview?.newTotalPrice ?? 0)} (${signedMoney(delta)}).\n${invoiceLine}`,
+      `Total ${formatMoney(preview.oldTotalPrice)} → ${formatMoney(preview.newTotalPrice)} (${signedMoney(delta)}).\n${invoiceLine}`,
       [
         { text: "Keep editing", style: "cancel" },
         {
@@ -233,8 +234,8 @@ export function AdjustWorkSheet({
       title="Adjust work"
       onClose={onClose}
       onConfirm={apply}
-      confirmLabel="Apply"
-      confirmDisabled={!hasChanges || creditBlocked}
+      confirmLabel={hasChanges && !preview ? "Pricing…" : "Apply"}
+      confirmDisabled={!hasChanges || !preview || creditBlocked}
       busy={busy}
     >
       {/* Live before → after */}

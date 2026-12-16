@@ -106,6 +106,11 @@ interface VehicleSelection {
 /** Turn on once Stripe Tax is enabled for bookings (the amount is worked out at checkout). */
 const SALES_TAX_ENABLED = process.env.EXPO_PUBLIC_SALES_TAX_ENABLED === "true";
 
+/** "$125" for whole dollars, "$89.50" otherwise. */
+function money(n: number) {
+  return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
+}
+
 function formatDuration(minutes: number) {
   const h = Math.floor(minutes / 60);
   const m = Math.round(minutes % 60);
@@ -816,6 +821,12 @@ export default function BookScreen() {
 
   const discountAmount = appliedCoupon?.discountAmount ?? 0;
   const finalTotal = Math.max(0, grandTotal - discountAmount);
+  // A gift card pays toward what is charged today, so it is capped at that
+  // amount (the backend does the same in createBookingCheckout).
+  const dueTodayBeforeGift =
+    maintenanceSelected || paymentOption === "full" ? finalTotal : Math.min(depositTotal, finalTotal);
+  const giftCardToday = Math.min(appliedGiftCard?.appliedAmount ?? 0, dueTodayBeforeGift);
+  const chargeToday = Math.max(0, Math.round((dueTodayBeforeGift - giftCardToday) * 100) / 100);
 
   React.useEffect(() => {
     setAppliedCoupon(null);
@@ -826,6 +837,12 @@ export default function BookScreen() {
     setGiftCardError(null);
   }, [grandTotal]);
 
+  // The gift card was checked against today's amount; re-check if that changes.
+  React.useEffect(() => {
+    setAppliedGiftCard(null);
+    setGiftCardStatus("idle");
+  }, [paymentOption]);
+
   const handleApplyGiftCard = async () => {
     const code = giftCardCodeInput.trim();
     if (!code) return;
@@ -835,7 +852,7 @@ export default function BookScreen() {
       const result = await validateGiftCard({
         code,
         pin: giftCardPin.trim() || undefined,
-        orderAmount: Math.max(0, grandTotal - (appliedCoupon?.discountAmount ?? 0)),
+        orderAmount: dueTodayBeforeGift,
       });
       if (result.requiresPin && !giftCardPin.trim()) {
         setGiftCardNeedsPin(true);
@@ -1494,7 +1511,7 @@ export default function BookScreen() {
                         title={selectedPackage.name}
                         description={selectedPackage.description}
                         minutes={priceOf(selectedPackage).duration}
-                        price={`$${priceOf(selectedPackage).price.toFixed(0)}`}
+                        price={`${money(priceOf(selectedPackage).price)}`}
                         onPress={() => setChoosingPackage((prev) => ({ ...prev, [v.key]: true }))}
                       />
                       <Row
@@ -1519,7 +1536,7 @@ export default function BookScreen() {
                             title={pkg.name}
                             description={pkg.description}
                             minutes={priceOf(pkg).duration}
-                            price={`$${priceOf(pkg).price.toFixed(0)}`}
+                            price={`${money(priceOf(pkg).price)}`}
                             onPress={() => {
                               handleSelectPackage(v.key, pkg._id, coreIds);
                               setChoosingPackage((prev) => ({ ...prev, [v.key]: false }));
@@ -1546,7 +1563,7 @@ export default function BookScreen() {
                           title={upg.name}
                           description={upg.description}
                           minutes={priceOf(upg).duration}
-                          price={`+$${priceOf(upg).price.toFixed(0)}`}
+                          price={`+${money(priceOf(upg).price)}`}
                           onPress={() => handleToggleAddon(v.key, upg._id)}
                         />
                       ))}
@@ -1573,7 +1590,7 @@ export default function BookScreen() {
                               title={addon.name}
                               description={addon.description}
                               minutes={priceOf(addon).duration}
-                              price={`+$${priceOf(addon).price.toFixed(0)}`}
+                              price={`+${money(priceOf(addon).price)}`}
                               onPress={() => handleToggleAddon(v.key, addon._id)}
                             />
                           ))}
@@ -1632,7 +1649,7 @@ export default function BookScreen() {
                   key={v.key}
                   title={v.label}
                   subtitle={[...chosen.map((sv) => sv.name), v.hasPet ? "Pet hair" : null].filter(Boolean).join(" · ")}
-                  value={`$${subtotal.toFixed(0)}`}
+                  value={money(subtotal)}
                   leading={<IconTile sf="car.fill" tint="#4a5568" />}
                   onPress={() => setStep(STEP_DETAIL)}
                 />
@@ -1679,15 +1696,14 @@ export default function BookScreen() {
             {appliedCoupon && discountAmount > 0 ? (
               <ReceiptLine label={`Promo ${appliedCoupon.code}`} value={`−$${discountAmount.toFixed(2)}`} positive />
             ) : null}
-            {appliedGiftCard ? (
-              <ReceiptLine label={`Gift card •••• ${appliedGiftCard.codeLast4}`} value={`−$${appliedGiftCard.appliedAmount.toFixed(2)}`} positive />
-            ) : null}
             {SALES_TAX_ENABLED ? <ReceiptLine label="Sales tax" value="Added at checkout" muted /> : null}
-            <ReceiptLine
-              label="Total"
-              value={`$${Math.max(0, finalTotal - (appliedGiftCard?.appliedAmount ?? 0)).toFixed(2)}`}
-              strong
-            />
+            <ReceiptLine label="Total" value={`$${finalTotal.toFixed(2)}`} strong />
+            {appliedGiftCard && giftCardToday > 0 ? (
+              <>
+                <ReceiptLine label={`Gift card •••• ${appliedGiftCard.codeLast4}`} value={`−$${giftCardToday.toFixed(2)}`} positive />
+                <ReceiptLine label="Due today" value={`$${chargeToday.toFixed(2)}`} />
+              </>
+            ) : null}
           </Section>
 
           {!maintenanceSelected ? (
@@ -1695,10 +1711,10 @@ export default function BookScreen() {
               title="How you'd like to pay"
               footer={
                 paymentOption === "deposit"
-                  ? `$${depositTotal.toFixed(2)} today to hold your spot. The rest is invoiced after the detail.`
+                  ? `$${chargeToday.toFixed(2)} today to hold your spot. The rest is invoiced after the detail.`
                   : paymentOption === "full"
-                    ? `Pay $${finalTotal.toFixed(2)} now and you're all set.`
-                    : `$${depositTotal.toFixed(2)} today to hold your spot. Pay the rest in person with cash or card.`
+                    ? `Pay $${chargeToday.toFixed(2)} now and you're all set.`
+                    : `$${chargeToday.toFixed(2)} today to hold your spot. Pay the rest in person with cash or card.`
               }
             >
               <View className="p-3">
@@ -1759,7 +1775,7 @@ export default function BookScreen() {
               checking={giftCardStatus === "checking"}
               note={
                 appliedGiftCard
-                  ? { ok: true, text: `•••• ${appliedGiftCard.codeLast4} covers $${appliedGiftCard.appliedAmount.toFixed(2)}` }
+                  ? { ok: true, text: `•••• ${appliedGiftCard.codeLast4} covers $${giftCardToday.toFixed(2)} of today's payment` }
                   : giftCardError
                     ? { ok: false, text: giftCardError }
                     : undefined
@@ -1808,11 +1824,7 @@ export default function BookScreen() {
                   {maintenanceSelected ? "Start membership" : "Book it"}
                 </Text>
                 <Text className="text-[17px] font-semibold text-primary-foreground">
-                  {maintenanceSelected
-                    ? `$${finalTotal.toFixed(2)} today`
-                    : paymentOption === "full"
-                      ? `$${Math.max(0, finalTotal - (appliedGiftCard?.appliedAmount ?? 0)).toFixed(2)}`
-                      : `$${depositTotal.toFixed(2)} today`}
+                  {`$${chargeToday.toFixed(2)} today`}
                 </Text>
               </>
             )}
