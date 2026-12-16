@@ -4,7 +4,6 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import {
-  ArrowLeft,
   CalendarClock,
   Pause,
   Play,
@@ -14,7 +13,7 @@ import {
 import { api } from "@rivercitymd/backend/convex/_generated/api";
 import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 import { EmptyState } from "@/components/empty-state";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -74,21 +73,7 @@ export default function AdminSubscriptionsScreen() {
   };
 
   return (
-    <Screen>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.back()}
-        className="flex-row items-center gap-1.5 self-start active:opacity-70"
-      >
-        <ArrowLeft size={18} color={THEME.light.foreground} />
-        <Text className="text-sm font-semibold">More Menu</Text>
-      </Pressable>
-
-      <ScreenHeader
-        eyebrow="Recurring Revenue"
-        title="Memberships"
-        description="Pause, resume, or cancel Maintenance Club subscriptions."
-      />
+    <Screen native>
 
       {subscriptions?.length ? (
         <View className="gap-3">

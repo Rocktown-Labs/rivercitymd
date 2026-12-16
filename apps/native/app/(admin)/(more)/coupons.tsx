@@ -3,11 +3,11 @@ import { Alert, Pressable, View } from "react-native";
 import { useAction } from "convex/react";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
-import { ArrowLeft, Plus, Tag, Trash2 } from "lucide-react-native";
+import { Plus, Tag, Trash2 } from "lucide-react-native";
 
 import { api } from "@rivercitymd/backend/convex/_generated/api";
 import { EmptyState } from "@/components/empty-state";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
 
 type StripeCoupon = {
   id: string;
@@ -127,31 +128,8 @@ export default function AdminCouponsScreen() {
   };
 
   return (
-    <Screen>
-      <View className="flex-row items-center justify-between">
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.back()}
-          className="flex-row items-center gap-1.5 active:opacity-70"
-        >
-          <ArrowLeft size={18} color={THEME.light.foreground} />
-          <Text className="text-sm font-semibold">More Menu</Text>
-        </Pressable>
-        <Button
-          size="sm"
-          onPress={() => setIsCreateOpen(true)}
-          className="flex-row items-center gap-1.5"
-        >
-          <Plus size={14} color={THEME.light.primaryForeground} />
-          <Text className="font-bold text-primary-foreground">New Coupon</Text>
-        </Button>
-      </View>
-
-      <ScreenHeader
-        eyebrow="Promotions"
-        title="Coupons"
-        description="Create and manage Stripe discount codes for invoices and bookings."
-      />
+    <Screen native>
+      <HeaderActions actions={[{ sf: "plus", label: "New coupon", onPress: () => setIsCreateOpen(true) }]} />
 
       {isLoading ? (
         <View className="items-center gap-2 py-16">

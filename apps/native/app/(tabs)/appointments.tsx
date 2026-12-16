@@ -113,7 +113,7 @@ export default function AppointmentsScreen() {
             accessibilityRole="button"
             onPress={() => setActiveTab("upcoming")}
             className={`rounded-lg px-4 py-1.5 ${
-              activeTab === "upcoming" ? "bg-card shadow-sm" : ""
+              activeTab === "upcoming" ? "bg-card" : ""
             }`}
           >
             <Text
@@ -129,7 +129,7 @@ export default function AppointmentsScreen() {
             accessibilityRole="button"
             onPress={() => setActiveTab("past")}
             className={`rounded-lg px-4 py-1.5 ${
-              activeTab === "past" ? "bg-card shadow-sm" : ""
+              activeTab === "past" ? "bg-card" : ""
             }`}
           >
             <Text

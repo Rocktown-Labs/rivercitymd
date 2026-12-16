@@ -2,6 +2,24 @@
 
 All notable changes to the River City Mobile Detailing project are documented in this file, structured by releases and version numbers derived from the repository's git commit history.
 
+## [v0.1.11] - 2026-12-16
+### Changed
+- Redesign the native admin app in an iOS-native style: Liquid Glass tabs with a stack per tab, large titles, grouped lists and native sheets.
+- Native Overview: a "Next up" card with countdown, directions and same-day jobs, a week strip, and month revenue with a six-month curve.
+- Native appointment page: customer, time window, address, next-step button and quick actions in one top card; rows that name their action; folding Billing, Photos and Adjustments.
+- Native Customers: sorting, filters and a summary strip, plus a customer page with contact actions, vehicles, appointments and invoices.
+- Native Services: rows that cannot overlap and one editor with the web editor's fields (price and time per vehicle type, booking role, category, rules, plans, features, included services).
+- Native Settings: rows that show current values and open focused sheets, with native time and date pickers for hours and time off.
+- Native Adjust work: live new total with price and time change, a change list with Undo all, vehicle and pet hair toggles, folded package, upgrades and add-ons, quick reasons and a confirm step.
+- Native booking: one-step first run that opens the first booking; order is where, car, detail, when, review so open times match the job length; folding package step; inline time grid; a short review with one "Book it" button; optional sales tax line (`EXPO_PUBLIC_SALES_TAX_ENABLED`).
+
+### Fixed
+- Native customer Profile tabs crashing with "Couldn't find a navigation context".
+- Native booking vehicle condition switches rendering as empty cards.
+- Native invoices: paid invoices no longer show a balance due; dates fall back to paid or due date; plain payment error messages; customer names on admin invoices.
+- Checkout replaces a saved Stripe customer that no longer exists in Stripe instead of failing with "No such customer".
+- Native booking: a gift card counts against what is charged today, prices keep their cents, and Adjust work waits for the new price before Apply.
+
 ## [v0.1.10] - 2026-12-15
 ### Fixed
 - Show appointment dates in the local calendar day on the admin Overview "Upcoming Appointments" list and customer Reviews (they were one day early).

@@ -4,7 +4,6 @@ import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
-  ArrowLeft,
   Camera,
   CheckCircle2,
   FileText,
@@ -17,7 +16,7 @@ import {
 import { api } from "@rivercitymd/backend/convex/_generated/api";
 import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 import { EmptyState } from "@/components/empty-state";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -25,6 +24,8 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
+import { formatDay } from "@/lib/format";
 
 const EXPENSE_CATEGORIES = ["Fuel", "Supplies", "Parking", "Tolls", "Other"] as const;
 
@@ -299,50 +300,22 @@ export default function AdminTripLogsScreen() {
   };
 
   return (
-    <Screen>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.back()}
-        className="flex-row items-center gap-1.5 self-start active:opacity-70"
-      >
-        <ArrowLeft size={18} color={THEME.light.foreground} />
-        <Text className="text-sm font-semibold">More Menu</Text>
-      </Pressable>
+    <Screen native>
 
-      <ScreenHeader
-        eyebrow="Fleet Operations"
-        title="Trip Logs & Mileage"
-        description="Log mileage, add fuel or supply expenses, and attach receipt photos."
+      <HeaderActions
+        actions={[
+          {
+            sf: "arrow.triangle.2.circlepath",
+            label: "Sync completed appointments",
+            onPress: () =>
+              void backfillDrafts({})
+                .then(() => Alert.alert("Synced", "Completed appointments synced to trip logs."))
+                .catch((e) => Alert.alert("Error", e.message)),
+          },
+          { sf: "square.and.arrow.up", label: "Export month CSV", onPress: handleExportCsv, disabled: isExporting },
+          { sf: "plus", label: "Add a trip log", onPress: () => setManualOpen(true) },
+        ]}
       />
-
-      <View className="flex-row flex-wrap gap-2">
-        <Button size="sm" onPress={() => setManualOpen(true)}>
-          <Text className="text-xs font-bold text-primary-foreground">
-            + Manual Log
-          </Text>
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={isExporting}
-          onPress={handleExportCsv}
-        >
-          <Text className="text-xs font-semibold">
-            {isExporting ? "Exporting..." : "Export Month CSV"}
-          </Text>
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onPress={() =>
-            void backfillDrafts({})
-              .then(() => Alert.alert("Synced", "Completed appointments synced to trip logs."))
-              .catch((e) => Alert.alert("Error", e.message))
-          }
-        >
-          <Text className="text-xs font-semibold">Sync Completed</Text>
-        </Button>
-      </View>
 
       {tripLogs?.length ? (
         <View className="gap-3">
@@ -363,7 +336,7 @@ export default function AdminTripLogsScreen() {
                           "Trip Log"}
                       </Text>
                       <Text className="text-xs text-muted-foreground">
-                        {log.logDate}
+                        {formatDay(log.logDate)}
                       </Text>
                     </View>
                     <Badge

@@ -69,7 +69,7 @@ export function ProfilePortalNav() {
               accessibilityState={{ selected: isActive }}
               onPress={() => goToPortalTab(path)}
               className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 ${
-                isActive ? "bg-card shadow-sm" : ""
+                isActive ? "bg-card" : ""
               }`}
             >
               <Icon

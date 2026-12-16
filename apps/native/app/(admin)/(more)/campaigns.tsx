@@ -2,11 +2,11 @@ import * as React from "react";
 import { Alert, Pressable, View } from "react-native";
 import { router } from "expo-router";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { ArrowLeft, Mail, Send, X } from "lucide-react-native";
+import { Mail, Send, X } from "lucide-react-native";
 
 import { api } from "@rivercitymd/backend/convex/_generated/api";
 import { EmptyState } from "@/components/empty-state";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -64,27 +64,13 @@ export default function AdminCampaignsScreen() {
   };
 
   return (
-    <Screen>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.back()}
-        className="flex-row items-center gap-1.5 self-start active:opacity-70"
-      >
-        <ArrowLeft size={18} color={THEME.light.foreground} />
-        <Text className="text-sm font-semibold">More Menu</Text>
-      </Pressable>
-
-      <ScreenHeader
-        eyebrow="Growth"
-        title="Campaigns & Recovery"
-        description="Recover abandoned bookings and launch Maintenance Club email campaigns."
-      />
+    <Screen native>
 
       <View className="flex-row rounded-2xl bg-secondary p-1">
         <Pressable
           onPress={() => setTab("abandoned")}
           className={`flex-1 items-center rounded-xl py-2.5 ${
-            tab === "abandoned" ? "bg-card shadow-sm" : ""
+            tab === "abandoned" ? "bg-card" : ""
           }`}
         >
           <Text
@@ -98,7 +84,7 @@ export default function AdminCampaignsScreen() {
         <Pressable
           onPress={() => setTab("campaigns")}
           className={`flex-1 items-center rounded-xl py-2.5 ${
-            tab === "campaigns" ? "bg-card shadow-sm" : ""
+            tab === "campaigns" ? "bg-card" : ""
           }`}
         >
           <Text

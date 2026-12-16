@@ -131,7 +131,33 @@ export default function OnboardingScreen() {
         setError("Please select or enter your default service address");
         return;
       }
-      setStep(2);
+      void finishSetup();
+    }
+  };
+
+  // First run is one step: who you are and where we come. The car is added
+  // while booking, so a new customer lands straight in their first booking.
+  const finishSetup = async () => {
+    setIsLoading(true);
+    try {
+      await createUserProfile({
+        name: name.trim(),
+        phone: phone.trim(),
+        marketingEmails,
+        address: {
+          street: address.street.trim(),
+          city: address.city.trim(),
+          state: address.state.trim().toUpperCase(),
+          zip: address.zip.trim(),
+        },
+        vehicles: [],
+      });
+      router.replace("/(tabs)");
+      setTimeout(() => router.push("/book"), 0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save profile");
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -196,21 +222,14 @@ export default function OnboardingScreen() {
             <Text className="text-base font-semibold">Account Setup</Text>
           </View>
         </View>
-        <Text className="text-xs font-bold text-accent">Step {step} of 2</Text>
-      </View>
-
-      {/* Progress Bars */}
-      <View className="flex-row gap-2">
-        <View className={`h-1.5 flex-1 rounded-full ${step >= 1 ? "bg-accent" : "bg-muted"}`} />
-        <View className={`h-1.5 flex-1 rounded-full ${step >= 2 ? "bg-accent" : "bg-muted"}`} />
       </View>
 
       <ScreenHeader
-        eyebrow={step === 1 ? "Personal & Service Details" : "Your Garage"}
+        eyebrow={step === 1 ? "Welcome to RiverCityMD" : "Your Garage"}
         title={step === 1 ? "Let's get you set up" : "Add your vehicle(s)"}
         description={
           step === 1
-            ? "We bring showroom-level detailing right to your driveway."
+            ? "Tell us who you are and where to find your car. Next, you'll pick a time."
             : "Tell us about your cars so we can tailor the right packages and sizing."
         }
       />
@@ -413,9 +432,12 @@ export default function OnboardingScreen() {
             variant="default"
             size="lg"
             onPress={handleNext}
+            disabled={isLoading}
             className="w-full flex-row items-center justify-center gap-2 mt-1"
           >
-            <Text className="font-bold text-primary-foreground">Continue to Vehicles</Text>
+            <Text className="font-bold text-primary-foreground">
+              {isLoading ? "Saving…" : "Book your first detail"}
+            </Text>
             <ArrowRight size={18} color={THEME.light.primaryForeground} />
           </Button>
         </View>

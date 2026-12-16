@@ -902,6 +902,34 @@ async function ensureStripeCustomerIdForUser(
     throw new Error("User not found or missing Stripe customer ID");
   }
 
+  // A saved customer can be gone from Stripe (deleted there, or saved under
+  // another Stripe account, as when a database copy meets test keys). Checkout
+  // would then fail with "No such customer", so replace it with a fresh one.
+  if (process.env.CONVEX_TEST !== "true" && process.env.NODE_ENV !== "test") {
+    let missing = false;
+    try {
+      const existing = await stripeApiCall(`customers/${encodeURIComponent(stripeCustomerId)}`);
+      missing = Boolean(existing?.deleted);
+    } catch (error) {
+      missing = error instanceof Error && /No such customer/i.test(error.message);
+      if (!missing) throw error;
+    }
+    if (missing) {
+      console.warn(
+        `[payments] ensureStripeCustomerIdForUser: saved customer ${stripeCustomerId} is missing in Stripe; creating a new one for user ${userId}`,
+      );
+      const body = new URLSearchParams({ "metadata[userId]": String(userId) });
+      if (user.email) body.set("email", user.email);
+      if (user.name) body.set("name", user.name);
+      const created = await stripeApiCall("customers", { method: "POST", body });
+      stripeCustomerId = created.id as string;
+      await ctx.runMutation(internal.users.updateStripeCustomerIdInternal, {
+        userId,
+        stripeCustomerId,
+      });
+    }
+  }
+
   return stripeCustomerId;
 }
 
