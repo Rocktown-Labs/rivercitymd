@@ -7,6 +7,7 @@ All notable changes to the River City Mobile Detailing project are documented in
 - Show appointment dates in the local calendar day on the admin Overview "Upcoming Appointments" list and customer Reviews (they were one day early).
 - Show each booking payment option's own amount ("Pay Full Price Now" showed the deposit).
 - Run the `confirmBookingCheckout` fallback on the web booking success page so a slow or missing Stripe webhook no longer leaves signed-in customers stuck on "Finishing your booking...".
+- Fix the booking claim page dropping its redirect, which left signed-in customers on "Attaching your booking..." after the booking was already attached.
 - Stop flagging "Please select a time" as soon as a date is picked, and clear it when a time is chosen.
 - Reuse the customer's matching saved vehicle at checkout instead of creating a duplicate.
 - Stack the admin Appointments and Customers page headers on phones so the buttons no longer overlap the title.

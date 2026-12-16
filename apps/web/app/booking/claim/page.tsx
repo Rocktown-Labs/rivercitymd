@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
@@ -80,6 +80,10 @@ function BookingClaimContent({ auth }: { auth: BookingClaimAuthState }) {
   const claimContext = useQuery(api.bookingDrafts.getPublicContext, token ? { token } : "skip");
 
   const [status, setStatus] = useState<"idle" | "claiming" | "error">("idle");
+  // Start the claim once. It must not be cancelled by this effect re-running:
+  // setStatus("claiming") and the live claimContext update both re-run it, and
+  // a cancel there used to drop the redirect, leaving "Attaching your booking..."
+  const claimStartedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const signInHref = useMemo(
@@ -92,7 +96,14 @@ function BookingClaimContent({ auth }: { auth: BookingClaimAuthState }) {
   );
 
   useEffect(() => {
-    if (!token || !isLoaded || !isSignedIn || !claimContext || status !== "idle") {
+    if (
+      !token ||
+      !isLoaded ||
+      !isSignedIn ||
+      !claimContext ||
+      status !== "idle" ||
+      claimStartedRef.current
+    ) {
       return;
     }
 
@@ -107,27 +118,16 @@ function BookingClaimContent({ auth }: { auth: BookingClaimAuthState }) {
       return;
     }
 
-    let isCancelled = false;
-
+    claimStartedRef.current = true;
     setStatus("claiming");
     claimBooking({ token })
       .then(({ redirectPath }) => {
-        if (isCancelled) {
-          return;
-        }
         window.location.href = redirectPath;
       })
       .catch((claimError) => {
-        if (isCancelled) {
-          return;
-        }
         setStatus("error");
         setError(getErrorMessage(claimError));
       });
-
-    return () => {
-      isCancelled = true;
-    };
   }, [claimBooking, claimContext, isLoaded, isSignedIn, status, token]);
 
   const handleSwitchAccount = async () => {
