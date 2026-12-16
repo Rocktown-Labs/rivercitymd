@@ -20,6 +20,7 @@ import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 
 import { STATUS_META, StatusLabel } from "@/components/admin/appointment-row";
 import { CollapsibleSection, Icon, IconTile, Row, Section, useColors } from "@/components/admin/list";
+import { AdjustWorkSheet } from "@/components/admin/adjust-work-sheet";
 import { Sheet } from "@/components/admin/sheet";
 import { customerHref, useAdminTab } from "@/components/admin/stack";
 import { TimeSlotPicker } from "@/components/forms/time-slot-picker";
@@ -93,7 +94,6 @@ export default function AppointmentDetailScreen() {
   const reschedule = useMutation(api.appointments.reschedule);
   const updateAppointment = useMutation(api.appointments.update);
   const updateTravelFee = useMutation(api.appointments.updateTravelFee);
-  const applyWorkAdjustment = useMutation(api.appointments.applyWorkAdjustment);
   const deleteAppointment = useMutation(api.appointments.deleteAppointment);
   const retryInvoice = useMutation(api.appointments.retryInvoiceGeneration);
   const generatePhotoUploadUrl = useMutation(api.appointments.generateAppointmentPhotoUploadUrl);
@@ -108,20 +108,8 @@ export default function AppointmentDetailScreen() {
   const [notes, setNotes] = React.useState("");
   const [locationNotes, setLocationNotes] = React.useState("");
   const [travelFee, setTravelFee] = React.useState("");
-  const [adjServiceIds, setAdjServiceIds] = React.useState<Id<"services">[]>([]);
-  const [adjReason, setAdjReason] = React.useState("");
 
-  const adjPreview = useQuery(
-    api.appointments.previewWorkAdjustment,
-    sheet === "adjust" && data && adjServiceIds.length > 0 && data.vehicleIds.length > 0
-      ? {
-          appointmentId,
-          vehicleIds: data.vehicleIds,
-          serviceIds: adjServiceIds,
-          reason: adjReason.trim() || "Preview",
-        }
-      : "skip",
-  );
+
 
   if (data === undefined) {
     return (
@@ -186,8 +174,6 @@ export default function AppointmentDetailScreen() {
     setNotes(apt.notes ?? "");
     setLocationNotes(apt.location?.notes ?? "");
     setTravelFee(String(apt.travelFee ?? 0));
-    setAdjServiceIds(apt.serviceIds ?? []);
-    setAdjReason("");
     setSheet(which);
   };
 
@@ -228,25 +214,6 @@ export default function AppointmentDetailScreen() {
       return;
     }
     const ok = await run("sheet", () => updateTravelFee({ appointmentId, travelFee: fee }), "ok");
-    if (ok) setSheet(null);
-  };
-
-  const saveAdjustment = async () => {
-    if (!adjReason.trim()) {
-      Alert.alert("Add a reason", "Say what changed on site, for the customer's invoice.");
-      return;
-    }
-    const ok = await run(
-      "sheet",
-      () =>
-        applyWorkAdjustment({
-          appointmentId,
-          vehicleIds: apt.vehicleIds,
-          serviceIds: adjServiceIds,
-          reason: adjReason.trim(),
-        }),
-      "ok",
-    );
     if (ok) setSheet(null);
   };
 
@@ -619,50 +586,12 @@ export default function AppointmentDetailScreen() {
         </Text>
       </Sheet>
 
-      <Sheet
+      <AdjustWorkSheet
         visible={sheet === "adjust"}
-        title="Adjust work"
+        appointment={apt}
+        services={allServices}
         onClose={() => setSheet(null)}
-        onConfirm={saveAdjustment}
-        confirmLabel="Apply"
-        confirmDisabled={adjServiceIds.length === 0}
-        busy={busy === "sheet"}
-      >
-        <Text className="px-1 text-[14px] leading-5 text-muted-foreground">
-          Pick what you're actually doing on site. The new price is worked out for this vehicle and the invoice
-          is updated.
-        </Text>
-        <Section title="Services">
-          {(allServices ?? [])
-            .filter((s: any) => s.isActive !== false)
-            .map((svc: any, i: number) => {
-              const on = adjServiceIds.includes(svc._id);
-              return (
-                <Row
-                  key={svc._id}
-                  first={i === 0}
-                  title={svc.name}
-                  chevron={false}
-                  trailing={on ? <Icon sf="checkmark" size={17} color={colors.accent} /> : undefined}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setAdjServiceIds((prev) => (on ? prev.filter((x) => x !== svc._id) : [...prev, svc._id]));
-                  }}
-                />
-              );
-            })}
-        </Section>
-        {adjPreview ? (
-          <Section>
-            <Row first title="New total" value={formatMoney(adjPreview.newTotalPrice)} />
-            <Row
-              title="Change"
-              value={`${(adjPreview.priceDelta ?? 0) >= 0 ? "+" : "−"}${formatMoney(Math.abs(adjPreview.priceDelta ?? 0))}`}
-            />
-          </Section>
-        ) : null}
-        <Input label="Reason" value={adjReason} onChangeText={setAdjReason} placeholder="e.g. Upgraded to Ultimate Reset on site" />
-      </Sheet>
+      />
     </Screen>
   );
 }

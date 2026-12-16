@@ -41,6 +41,13 @@ function formatDate(date: string | undefined) {
   });
 }
 
+function friendlyPaymentError(error: unknown) {
+  const raw = error instanceof Error ? error.message : "";
+  if (/already paid/i.test(raw)) return "This invoice is already paid.";
+  if (/network|fetch|offline/i.test(raw)) return "Check your connection and try again.";
+  return "Something went wrong on our side. Please try again, or call us and we'll sort it out.";
+}
+
 function statusVariant(status: string) {
   if (status === "paid") return "success" as const;
   if (status === "overdue") return "destructive" as const;
@@ -93,8 +100,8 @@ export default function InvoicesScreen() {
       await openAuthSession(checkout.url, checkoutUrls.success);
     } catch (error) {
       Alert.alert(
-        "Payment Error",
-        error instanceof Error ? error.message : "Failed to start payment.",
+        "Couldn't start payment",
+        friendlyPaymentError(error),
       );
     } finally {
       setProcessingInvoiceId(null);
@@ -121,8 +128,8 @@ export default function InvoicesScreen() {
       }
     } catch (error) {
       Alert.alert(
-        "Payment Error",
-        error instanceof Error ? error.message : "Failed to start payment.",
+        "Couldn't start payment",
+        friendlyPaymentError(error),
       );
     } finally {
       setProcessingInvoiceId(null);
@@ -182,12 +189,16 @@ export default function InvoicesScreen() {
             const isExpanded = expandedInvoiceId === invoice._id;
             const isProcessing = processingInvoiceId === invoice._id;
             const hasDeposit = Boolean(invoice.depositAmount && invoice.depositAmount > 0);
-            const remainingBalance = invoice.remainingBalance ?? invoice.total;
-            const amountDue = hasDeposit && invoice.depositPaid
-              ? remainingBalance
-              : invoice.total;
-            const canPayDeposit = hasDeposit && !invoice.depositPaid && invoice.appointment !== null;
-            const canPayBalance = invoice.depositPaid && remainingBalance > 0;
+            // A paid invoice owes nothing, even if an old balance field was left behind.
+            const isPaid = invoice.status === "paid";
+            const remainingBalance = isPaid ? 0 : (invoice.remainingBalance ?? invoice.total);
+            const amountDue = isPaid
+              ? 0
+              : hasDeposit && invoice.depositPaid
+                ? remainingBalance
+                : invoice.total;
+            const canPayDeposit = !isPaid && hasDeposit && !invoice.depositPaid && invoice.appointment !== null;
+            const canPayBalance = !isPaid && invoice.depositPaid && remainingBalance > 0;
 
             return (
               <Card key={invoice._id} className="border border-border overflow-hidden">
@@ -204,13 +215,13 @@ export default function InvoicesScreen() {
                           <Text className="text-base font-bold">{invoice.invoiceNumber}</Text>
                         </View>
                         <Text className="text-xs text-muted-foreground">
-                          {formatDate(invoice.appointment?.scheduledDate)}
+                          {formatDate(invoice.appointment?.scheduledDate ?? invoice.paidDate ?? invoice.dueDate)}
                         </Text>
                       </View>
                       <View className="items-end gap-1">
                         <Badge variant={statusVariant(invoice.status)} size="sm" label={invoice.status.toUpperCase()} />
                         <Text className="text-base font-extrabold text-accent">
-                          ${Math.max(0, amountDue).toFixed(2)} due
+                          {isPaid ? `$${invoice.total.toFixed(2)} paid` : `$${Math.max(0, amountDue).toFixed(2)} due`}
                         </Text>
                       </View>
                     </View>

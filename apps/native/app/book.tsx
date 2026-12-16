@@ -458,6 +458,8 @@ export default function BookScreen() {
   // Step 4: Services selected per vehicle: Record<vehicleKey, serviceId[]>
   const [vehicleServices, setVehicleServices] = React.useState<Record<string, string[]>>({});
 
+  // Per car: true while the package list is open. It folds to the pick once chosen.
+  const [choosingPackage, setChoosingPackage] = React.useState<Record<string, boolean>>({});
   const [paymentOption, setPaymentOption] = React.useState<"deposit" | "full" | "in_person">("deposit");
   const [smsOptIn, setSmsOptIn] = React.useState(
     currentUser?.notificationPreferences?.operationalSmsConsent?.optedIn ?? false,
@@ -1483,26 +1485,58 @@ export default function BookScreen() {
                     <Text className="text-[15px] font-semibold text-foreground">{v.label}</Text>
                   </Text>
 
-                  {standardGroups.map((group) => (
-                    <Section key={group.slug} title={group.name}>
-                      {group.services.map((pkg, i) => (
-                        <OptionRow
-                          key={pkg._id}
-                          first={i === 0}
-                          kind="radio"
-                          selected={selectedPackage?._id === pkg._id}
-                          title={pkg.name}
-                          description={pkg.description}
-                          minutes={priceOf(pkg).duration}
-                          price={`$${priceOf(pkg).price.toFixed(0)}`}
-                          onPress={() => handleSelectPackage(v.key, pkg._id, coreIds)}
-                        />
-                      ))}
+                  {selectedPackage && !choosingPackage[v.key] ? (
+                    <Section title="Your package">
+                      <OptionRow
+                        first
+                        kind="radio"
+                        selected
+                        title={selectedPackage.name}
+                        description={selectedPackage.description}
+                        minutes={priceOf(selectedPackage).duration}
+                        price={`$${priceOf(selectedPackage).price.toFixed(0)}`}
+                        onPress={() => setChoosingPackage((prev) => ({ ...prev, [v.key]: true }))}
+                      />
+                      <Row
+                        title="Change package"
+                        action="Change"
+                        onPress={() => setChoosingPackage((prev) => ({ ...prev, [v.key]: true }))}
+                      />
                     </Section>
-                  ))}
+                  ) : (
+                    standardGroups.map((group, gi) => (
+                      <Section
+                        key={group.slug}
+                        title={group.name}
+                        footer={gi === 0 && !selectedPackage ? "Pick one to start. Extras come next." : undefined}
+                      >
+                        {group.services.map((pkg, i) => (
+                          <OptionRow
+                            key={pkg._id}
+                            first={i === 0}
+                            kind="radio"
+                            selected={selectedPackage?._id === pkg._id}
+                            title={pkg.name}
+                            description={pkg.description}
+                            minutes={priceOf(pkg).duration}
+                            price={`$${priceOf(pkg).price.toFixed(0)}`}
+                            onPress={() => {
+                              handleSelectPackage(v.key, pkg._id, coreIds);
+                              setChoosingPackage((prev) => ({ ...prev, [v.key]: false }));
+                              scrollRef.current?.scrollTo({ y: 0, animated: true });
+                            }}
+                          />
+                        ))}
+                      </Section>
+                    ))
+                  )}
 
-                  {selectedPackage && sortedUpgradeServices.length > 0 ? (
-                    <Section title="Upgrade it" footer="Optional. Added on top of your package.">
+                  {selectedPackage && !choosingPackage[v.key] && sortedUpgradeServices.length > 0 ? (
+                    <CollapsibleSection
+                      title="Upgrades"
+                      summary={selectedUpgrades.length ? `${selectedUpgrades.length} added` : "Optional"}
+                      defaultOpen={selectedUpgrades.length > 0}
+                    >
                       {sortedUpgradeServices.map((upg, i) => (
                         <OptionRow
                           key={upg._id}
@@ -1516,10 +1550,10 @@ export default function BookScreen() {
                           onPress={() => handleToggleAddon(v.key, upg._id)}
                         />
                       ))}
-                    </Section>
+                    </CollapsibleSection>
                   ) : null}
 
-                  {addonGroups.length > 0 ? (
+                  {selectedPackage && !choosingPackage[v.key] && addonGroups.length > 0 ? (
                     <CollapsibleSection
                       title="Add-ons"
                       summary={selectedAddons.length ? `${selectedAddons.length} added` : "Optional"}
