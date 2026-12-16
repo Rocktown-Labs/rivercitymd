@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
@@ -9,7 +10,6 @@ import {
   History,
   Loader2,
   Printer,
-  Sparkles,
   Tag,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -107,48 +107,66 @@ export function GiftCardWallet() {
   return (
     <div className="space-y-8">
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-        <Card className="overflow-hidden border-[#c9a227]/30 bg-[#1a1714] text-white">
-          <CardContent className="relative flex h-full flex-col justify-between gap-8 p-7">
-            <div
-              className="pointer-events-none absolute inset-0 opacity-20"
-              style={{
-                backgroundImage:
-                  "radial-gradient(circle at 85% 15%, rgba(201,162,39,0.55), transparent 35%), radial-gradient(circle at 15% 85%, rgba(255,255,255,0.18), transparent 40%)",
-              }}
-            />
-            <div className="relative flex items-start justify-between gap-4">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#c9a227]">
-                  Gift card balance
+        {/* Same surface as the physical card (GiftCardVisual's CardFront) */}
+        <div
+          className="relative overflow-hidden rounded-[22px] border border-[#c9a227]/30 bg-[#141210] text-white shadow-[0_30px_80px_-30px_rgba(0,0,0,0.75)]"
+          style={{
+            backgroundImage:
+              "radial-gradient(circle at 20% 10%, rgba(201,162,39,0.14), transparent 38%), radial-gradient(circle at 90% 90%, rgba(255,255,255,0.06), transparent 42%), linear-gradient(145deg, #1b1815 0%, #0d0c0b 100%)",
+          }}
+        >
+          <div className="pointer-events-none absolute inset-0 opacity-[0.08] [background-image:radial-gradient(rgba(255,255,255,0.7)_0.5px,transparent_0.5px)] [background-size:4px_4px]" />
+          <div className="relative flex h-full flex-col justify-between gap-8 p-7">
+            <div className="flex items-start justify-between gap-4">
+              <Image
+                src="/BoldRiverCityMobileDetailingLogo.png"
+                alt="River City Mobile Detailing"
+                width={130}
+                height={125}
+                className="h-16 w-auto shrink-0 object-contain"
+              />
+              <div className="text-right">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">
+                  River City
                 </p>
-                <p className="mt-3 font-serif text-5xl leading-none">
-                  ${totalAvailable.toFixed(2)}
-                </p>
-                <p className="mt-3 max-w-xs text-xs leading-relaxed text-white/55">
-                  Use your balance on any service or outstanding invoice. Any
-                  remainder stays on the card.
+                <p className="text-[9px] uppercase tracking-[0.18em] text-white/30">
+                  Mobile Detailing
                 </p>
               </div>
-              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#c9a227]/15 text-[#c9a227]">
-                <Sparkles className="h-6 w-6" />
-              </span>
             </div>
-            <div className="relative flex flex-wrap gap-2">
-              <Button asChild className="bg-[#c9a227] text-[#1a1714] hover:bg-[#d8b23a]">
-                <Link href="/gift-cards">
-                  <Gift className="mr-2 h-4 w-4" />
-                  Buy a Gift Card
-                </Link>
-              </Button>
-              <Button asChild variant="outline" className="border-white/20 bg-transparent text-white hover:bg-white/10 hover:text-white">
-                <Link href="/book">
-                  Book a Detail
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
-              </Button>
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.34em] text-[#c9a227]">
+                Gift card balance
+              </p>
+              <p className="mt-2 font-serif text-5xl leading-none tracking-tight sm:text-6xl">
+                ${totalAvailable.toFixed(2)}
+              </p>
+              <p className="mt-3 max-w-xs text-xs leading-relaxed text-white/55">
+                Use your balance on any service or outstanding invoice. Any
+                remainder stays on the card.
+              </p>
             </div>
-          </CardContent>
-        </Card>
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="flex flex-wrap gap-2">
+                <Button asChild className="bg-[#c9a227] text-[#1a1714] hover:bg-[#d8b23a]">
+                  <Link href="/gift-cards">
+                    <Gift className="mr-2 h-4 w-4" />
+                    Buy a Gift Card
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" className="border-white/20 bg-transparent text-white hover:bg-white/10 hover:text-white">
+                  <Link href="/book">
+                    Book a Detail
+                    <ArrowRight className="ml-2 h-4 w-4" />
+                  </Link>
+                </Button>
+              </div>
+              <p className="text-[9px] uppercase tracking-[0.2em] text-[#c9a227]/80">
+                Valid indefinitely · Little Rock, AR
+              </p>
+            </div>
+          </div>
+        </div>
 
         <Card className="border-border/60 bg-card/80">
           <CardContent className="space-y-4 p-6">
