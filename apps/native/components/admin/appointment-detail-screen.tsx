@@ -19,7 +19,7 @@ import { api } from "@rivercitymd/backend/convex/_generated/api";
 import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 
 import { STATUS_META, StatusLabel } from "@/components/admin/appointment-row";
-import { Icon, IconTile, Row, Section, useColors } from "@/components/admin/list";
+import { CollapsibleSection, Icon, IconTile, Row, Section, useColors } from "@/components/admin/list";
 import { Sheet } from "@/components/admin/sheet";
 import { customerHref, useAdminTab } from "@/components/admin/stack";
 import { TimeSlotPicker } from "@/components/forms/time-slot-picker";
@@ -69,7 +69,7 @@ function QuickAction({
       accessibilityLabel={label}
       onPress={onPress}
       disabled={disabled}
-      className={cn("flex-1 items-center gap-1.5 rounded-2xl bg-card py-3 active:bg-secondary", disabled && "opacity-40")}
+      className={cn("flex-1 items-center gap-1.5 rounded-2xl bg-secondary/70 py-3 active:bg-secondary", disabled && "opacity-40")}
     >
       <Icon sf={sf} size={20} color={colors.accent} />
       <Text className="text-[12px] font-medium" style={{ color: colors.accent }}>
@@ -318,28 +318,88 @@ export default function AppointmentDetailScreen() {
   const photos = [...(apt.beforePhotos ?? []), ...(apt.afterPhotos ?? [])].filter((p: any) => p.signedUrl);
   const statusColor = STATUS_META[apt.status]?.color ?? colors.mutedForeground;
 
+  const endTime = (() => {
+    const [h, m] = apt.scheduledTime.split(":").map(Number);
+    const mins = h * 60 + m + (apt.duration ?? 0);
+    return `${String(Math.floor(mins / 60) % 24).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
+  })();
+  const balance = invoice?.remainingBalance;
+  const billingSummary =
+    invoice?.status === "paid"
+      ? "Paid"
+      : balance !== undefined
+        ? `${formatMoney(balance)} due`
+        : formatMoney(apt.totalPrice);
+  const photoCount = (apt.beforePhotos?.length ?? 0) + (apt.afterPhotos?.length ?? 0);
+  const initials = (customer?.name ?? "?")
+    .split(/\s+/)
+    .map((p: string) => p[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+
   return (
     <Screen native>
       <Stack.Screen options={{ title: formatDay(apt.scheduledDate) }} />
 
-      {/* Who, when and what it's worth */}
-      <View className="gap-3 rounded-3xl bg-card p-5">
-        <View className="flex-row items-start justify-between gap-3">
-          <View className="flex-1 gap-1">
-            <Text className="text-[26px] font-bold tracking-[-0.5px]" numberOfLines={1}>
-              {customer?.name ?? "Customer"}
-            </Text>
-            <Text className="text-[15px] text-muted-foreground">
-              {formatDayLong(apt.scheduledDate)}
-            </Text>
-            <Text className="text-[15px] text-muted-foreground">
-              {formatTime(apt.scheduledTime)} · {formatDuration(apt.duration)}
+      {/* Who, when, where and what it's worth — everything needed on the driveway */}
+      <View className="gap-4 rounded-3xl bg-card p-5">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${customer?.name ?? "Customer"}, open customer profile`}
+          disabled={!customer}
+          onPress={() => customer && router.push(customerHref(tab, customer._id) as any)}
+          unstable_pressDelay={0}
+          className="-m-2 flex-row items-center gap-3 rounded-2xl p-2 active:bg-secondary"
+        >
+          <View className="h-12 w-12 items-center justify-center rounded-full bg-accent/15">
+            <Text className="text-[17px] font-semibold text-accent">
+              {initials}
             </Text>
           </View>
-          <View className="items-end gap-1.5">
+          <View className="flex-1 gap-0.5">
+            <Text className="text-[22px] font-bold tracking-[-0.4px]" numberOfLines={1}>
+              {customer?.name ?? "Customer"}
+            </Text>
+            <Text className="text-[14px] font-medium" style={{ color: colors.accent }}>
+              View profile
+            </Text>
+          </View>
+          <View className="items-end gap-1">
             <Text className="text-[22px] font-bold tracking-[-0.4px]">{formatMoney(apt.totalPrice)}</Text>
             <StatusLabel status={apt.status} size="md" />
           </View>
+        </Pressable>
+
+        <View className="gap-2.5 border-t border-border/70 pt-4">
+          <View className="flex-row items-center gap-3">
+            <Icon sf="calendar" size={17} color={colors.mutedForeground} />
+            <Text className="flex-1 text-[16px] text-foreground">
+              {formatDay(apt.scheduledDate)}
+              <Text className="text-[16px] text-muted-foreground">
+                {"  "}
+                {formatTime(apt.scheduledTime)} – {formatTime(endTime)}
+              </Text>
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Address ${address}, open directions`}
+            disabled={!address}
+            onPress={openMaps}
+            className="flex-row items-center gap-3 active:opacity-60"
+          >
+            <Icon sf="mappin.and.ellipse" size={17} color={colors.mutedForeground} />
+            <Text className="flex-1 text-[16px] text-foreground" numberOfLines={2}>
+              {apt.location?.street || "No address on file"}
+              {apt.location?.city ? (
+                <Text className="text-[16px] text-muted-foreground">
+                  {"  "}
+                  {[apt.location.city, apt.location.state].filter(Boolean).join(", ")}
+                </Text>
+              ) : null}
+            </Text>
+          </Pressable>
         </View>
 
         {next ? (
@@ -348,7 +408,7 @@ export default function AppointmentDetailScreen() {
             onPress={() => void setStatus(next.to)}
             disabled={busy !== null}
             unstable_pressDelay={0}
-            className="h-[50px] flex-row items-center justify-center gap-2 rounded-2xl active:opacity-80"
+            className="h-[52px] flex-row items-center justify-center gap-2 rounded-2xl active:opacity-80"
             style={{ backgroundColor: STATUS_META[next.to]?.color ?? statusColor }}
           >
             {busy === "status" ? (
@@ -361,55 +421,28 @@ export default function AppointmentDetailScreen() {
             )}
           </Pressable>
         ) : null}
+
+        <View className="flex-row gap-2">
+          <QuickAction sf="phone.fill" label="Call" disabled={!phone} onPress={() => void Linking.openURL(`tel:${phone}`)} />
+          <QuickAction sf="message.fill" label="Text" disabled={!phone} onPress={() => void Linking.openURL(`sms:${phone}`)} />
+          <QuickAction sf="car.fill" label="Directions" disabled={!address} onPress={openMaps} />
+          <QuickAction
+            sf="envelope.fill"
+            label="Email"
+            disabled={!customer?.email}
+            onPress={() => void Linking.openURL(`mailto:${customer?.email}`)}
+          />
+        </View>
       </View>
 
-      <View className="flex-row gap-2.5">
-        <QuickAction sf="phone.fill" label="Call" disabled={!phone} onPress={() => void Linking.openURL(`tel:${phone}`)} />
-        <QuickAction sf="message.fill" label="Text" disabled={!phone} onPress={() => void Linking.openURL(`sms:${phone}`)} />
-        <QuickAction sf="car.fill" label="Directions" disabled={!address} onPress={openMaps} />
-        <QuickAction
-          sf="envelope.fill"
-          label="Email"
-          disabled={!customer?.email}
-          onPress={() => void Linking.openURL(`mailto:${customer?.email}`)}
-        />
-      </View>
-
-      <Section title="Customer">
-        <Row
-          first
-          title={customer?.name ?? "Customer"}
-          subtitle={formatPhone(phone) || customer?.email}
-          leading={<IconTile sf="person.fill" tint="#2a8fa8" />}
-          onPress={customer ? () => router.push(customerHref(tab, customer._id) as any) : undefined}
-        />
-        <Row
-          title={apt.location?.street || "No address on file"}
-          subtitle={[apt.location?.city, apt.location?.state].filter(Boolean).join(", ") || undefined}
-          leading={<IconTile sf="mappin.and.ellipse" tint="#d14a4a" />}
-          onPress={address ? openMaps : undefined}
-        />
-      </Section>
-
-      <Section
-        title="The job"
-        action={
-          !isClosed ? (
-            <Pressable accessibilityRole="button" onPress={() => openSheet("adjust")} hitSlop={8}>
-              <Text className="text-[15px] font-medium" style={{ color: colors.accent }}>
-                Adjust work
-              </Text>
-            </Pressable>
-          ) : undefined
-        }
-      >
+      <Section title="The job">
         {vehicleServices.length ? (
           vehicleServices.map(({ vehicle, services }, i) => (
             <Row
               key={vehicle._id}
               first={i === 0}
               title={vehicleLabel(vehicle)}
-              subtitle={services.map((s: any) => s.name).join(", ") || "No services"}
+              subtitle={services.map((s: any) => s.name).join(" · ") || "No services"}
               leading={<IconTile sf="car.fill" tint="#4a5568" />}
               value={vehicle.color || undefined}
             />
@@ -417,30 +450,45 @@ export default function AppointmentDetailScreen() {
         ) : (
           <Row first title="No vehicles on this appointment" />
         )}
+        {!isClosed ? (
+          <Row
+            title="Adjust work"
+            subtitle="Add or remove services found on site"
+            leading={<IconTile sf="slider.horizontal.3" tint={colors.accent} />}
+            action="Edit"
+            onPress={() => openSheet("adjust")}
+          />
+        ) : null}
       </Section>
 
-      <Section title="Schedule">
+      <Section title="Schedule & notes">
         <Row
           first
-          title="Date & time"
-          value={`${formatDay(apt.scheduledDate)}, ${formatTime(apt.scheduledTime)}`}
+          title={`${formatDay(apt.scheduledDate)} at ${formatTime(apt.scheduledTime)}`}
+          subtitle={`${formatDuration(apt.duration)} on site`}
           leading={<IconTile sf="calendar" tint="#e8710a" />}
+          action={isClosed ? undefined : "Reschedule"}
           onPress={isClosed ? undefined : () => openSheet("reschedule")}
         />
         <Row
           title="Notes"
-          subtitle={[apt.notes, apt.location?.notes && `Location: ${apt.location.notes}`].filter(Boolean).join("\n") || "Add gate codes, parking, or job notes"}
+          subtitle={
+            [apt.notes, apt.location?.notes && `Location: ${apt.location.notes}`].filter(Boolean).join("\n") ||
+            "Gate codes, parking, anything to remember"
+          }
           leading={<IconTile sf="note.text" tint="#c9a227" />}
+          action={apt.notes || apt.location?.notes ? "Edit" : "Add"}
           onPress={() => openSheet("notes")}
         />
       </Section>
 
-      <Section title="Billing">
+      <CollapsibleSection title="Billing" summary={billingSummary}>
         <Row first title="Total" value={formatMoney(apt.totalPrice)} />
         {apt.travelFee !== undefined ? (
           <Row
             title="Travel fee"
             value={formatMoney(apt.travelFee)}
+            action={isClosed ? undefined : "Edit"}
             onPress={isClosed ? undefined : () => openSheet("travel")}
           />
         ) : null}
@@ -450,13 +498,12 @@ export default function AppointmentDetailScreen() {
             value={`${formatMoney(invoice.depositAmount)} · ${invoice.depositPaid ? "Paid" : "Not paid"}`}
           />
         ) : null}
-        {invoice?.remainingBalance !== undefined ? (
-          <Row title="Balance due" value={formatMoney(invoice.remainingBalance)} />
-        ) : null}
+        {balance !== undefined ? <Row title="Balance due" value={formatMoney(balance)} /> : null}
         {invoice ? (
           <Row
             title={`Invoice ${invoice.invoiceNumber}`}
-            value={invoice.status.charAt(0).toUpperCase() + invoice.status.slice(1)}
+            subtitle={invoice.status.charAt(0).toUpperCase() + invoice.status.slice(1)}
+            action={invoice.stripeInvoiceUrl ? "Open" : undefined}
             onPress={invoice.stripeInvoiceUrl ? () => void Linking.openURL(invoice.stripeInvoiceUrl!) : undefined}
           />
         ) : (
@@ -464,16 +511,15 @@ export default function AppointmentDetailScreen() {
         )}
         {invoice?.invoiceGenerationError ? (
           <Row
-            title={busy === "retry" ? "Retrying…" : "Retry Stripe invoice"}
+            title={busy === "retry" ? "Retrying…" : "Stripe invoice failed"}
             subtitle={invoice.invoiceGenerationError}
-            onPress={() =>
-              void run("retry", () => retryInvoice({ invoiceId: invoice._id }), "ok")
-            }
+            action="Retry"
+            onPress={() => void run("retry", () => retryInvoice({ invoiceId: invoice._id }), "ok")}
           />
         ) : null}
-      </Section>
+      </CollapsibleSection>
 
-      <Section title="Photos">
+      <CollapsibleSection title="Photos" summary={photoCount ? `${photoCount}` : "None yet"}>
         {photos.length ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, padding: 12 }}>
             {photos.map((photo: any) => (
@@ -483,21 +529,23 @@ export default function AppointmentDetailScreen() {
         ) : null}
         <Row
           first={!photos.length}
-          title={busy === "photo-before" ? "Uploading…" : "Add before photo"}
+          title={busy === "photo-before" ? "Uploading…" : "Before photos"}
           value={String(apt.beforePhotos?.length ?? 0)}
           leading={<IconTile sf="camera.fill" tint="#5b6ee1" />}
+          action="Add"
           onPress={() => void addPhoto("before")}
         />
         <Row
-          title={busy === "photo-after" ? "Uploading…" : "Add after photo"}
+          title={busy === "photo-after" ? "Uploading…" : "After photos"}
           value={String(apt.afterPhotos?.length ?? 0)}
           leading={<IconTile sf="sparkles" tint="#2f9e5b" />}
+          action="Add"
           onPress={() => void addPhoto("after")}
         />
-      </Section>
+      </CollapsibleSection>
 
       {adjustments?.length ? (
-        <Section title="Work adjustments">
+        <CollapsibleSection title="Work adjustments" summary={String(adjustments.length)}>
           {adjustments.map((a: any, i: number) => (
             <Row
               key={a._id}
@@ -506,7 +554,7 @@ export default function AppointmentDetailScreen() {
               value={`${a.priceDelta >= 0 ? "+" : "−"}${formatMoney(Math.abs(a.priceDelta ?? 0))}`}
             />
           ))}
-        </Section>
+        </CollapsibleSection>
       ) : null}
 
       <Section>

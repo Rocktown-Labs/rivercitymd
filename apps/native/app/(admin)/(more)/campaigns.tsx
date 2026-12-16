@@ -70,7 +70,7 @@ export default function AdminCampaignsScreen() {
         <Pressable
           onPress={() => setTab("abandoned")}
           className={`flex-1 items-center rounded-xl py-2.5 ${
-            tab === "abandoned" ? "bg-card shadow-sm" : ""
+            tab === "abandoned" ? "bg-card" : ""
           }`}
         >
           <Text
@@ -84,7 +84,7 @@ export default function AdminCampaignsScreen() {
         <Pressable
           onPress={() => setTab("campaigns")}
           className={`flex-1 items-center rounded-xl py-2.5 ${
-            tab === "campaigns" ? "bg-card shadow-sm" : ""
+            tab === "campaigns" ? "bg-card" : ""
           }`}
         >
           <Text

@@ -251,7 +251,7 @@ export default function GiftCardsWalletScreen() {
           accessibilityState={{ selected: tab === "owned" }}
           onPress={() => setTab("owned")}
           className={`flex-1 items-center rounded-xl py-2.5 ${
-            tab === "owned" ? "bg-card shadow-sm" : ""
+            tab === "owned" ? "bg-card" : ""
           }`}
         >
           <Text
@@ -267,7 +267,7 @@ export default function GiftCardsWalletScreen() {
           accessibilityState={{ selected: tab === "purchased" }}
           onPress={() => setTab("purchased")}
           className={`flex-1 items-center rounded-xl py-2.5 ${
-            tab === "purchased" ? "bg-card shadow-sm" : ""
+            tab === "purchased" ? "bg-card" : ""
           }`}
         >
           <Text

@@ -6,7 +6,7 @@ import * as Haptics from "expo-haptics";
 import { api } from "@rivercitymd/backend/convex/_generated/api";
 
 import { AppointmentRow } from "@/components/admin/appointment-row";
-import { Row, Section, useColors } from "@/components/admin/list";
+import { Row, Section, Segmented, useColors } from "@/components/admin/list";
 import { appointmentHref } from "@/components/admin/stack";
 import { Screen } from "@/components/screen";
 import { Text } from "@/components/ui/text";
@@ -19,32 +19,6 @@ const SEGMENTS = [
   { key: "cancelled", label: "Cancelled" },
 ] as const;
 type Segment = (typeof SEGMENTS)[number]["key"];
-
-function Segmented({ value, onChange }: { value: Segment; onChange: (v: Segment) => void }) {
-  return (
-    <View className="flex-row rounded-[10px] bg-secondary p-[3px]">
-      {SEGMENTS.map((s) => {
-        const on = s.key === value;
-        return (
-          <Pressable
-            key={s.key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: on }}
-            onPress={() => {
-              if (!on) void Haptics.selectionAsync();
-              onChange(s.key);
-            }}
-            className={cn("flex-1 items-center rounded-[8px] py-1.5", on && "bg-card shadow-sm shadow-black/10")}
-          >
-            <Text className={cn("text-[13px]", on ? "font-semibold text-foreground" : "font-medium text-muted-foreground")}>
-              {s.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
 
 export default function AdminAppointmentsScreen() {
   const colors = useColors();
@@ -93,7 +67,7 @@ export default function AdminAppointmentsScreen() {
           },
         }}
       />
-      <Segmented value={segment} onChange={setSegment} />
+      <Segmented options={SEGMENTS} value={segment} onChange={setSegment} />
 
       {appointments === undefined ? (
         <ActivityIndicator color={colors.accent} />

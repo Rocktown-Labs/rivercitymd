@@ -1,946 +1,540 @@
 import * as React from "react";
-import { ActivityIndicator, Alert, Pressable, View } from "react-native";
+import { ActivityIndicator, Alert, View } from "react-native";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { router } from "expo-router";
-import { Host, Switch as ExpoSwitch } from "@expo/ui";
-import {
-  Clock,
-  CreditCard,
-  Dog,
-  MapPin,
-  Navigation,
-  Pencil,
-  Settings,
-  X,
-} from "lucide-react-native";
-
+import * as Haptics from "expo-haptics";
 import { api } from "@rivercitymd/backend/convex/_generated/api";
+
+import { ChoiceRow, DateTimeRow, FieldRow, TextRow, ToggleRow } from "@/components/admin/form";
+import { IconTile, Row, Section, useColors } from "@/components/admin/list";
+import { Sheet } from "@/components/admin/sheet";
 import { Screen } from "@/components/screen";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { Text } from "@/components/ui/text";
-import { THEME } from "@/lib/theme";
-import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
-import { formatDay, formatTime } from "@/lib/format";
+import { formatDay, formatMoney, formatTime } from "@/lib/format";
 
-function toNumber(value: string, fallback = 0) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
+const num = (v: string, fallback = 0) => {
+  const n = Number(v);
+  return v.trim() !== "" && Number.isFinite(n) ? n : fallback;
+};
+const list = (v: string) =>
+  v
+    .split(/[\n,]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
 
-function Field({
-  label,
-  value,
-  onChangeText,
-  keyboardType = "default",
-  placeholder,
-}: {
-  label: string;
-  value: string;
-  onChangeText: (value: string) => void;
-  keyboardType?: "default" | "decimal-pad" | "number-pad";
-  placeholder?: string;
-}) {
-  return (
-    <View className="flex-1 gap-1">
-      <Text className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-        {label}
-      </Text>
-      <Input
-        value={value}
-        onChangeText={onChangeText}
-        keyboardType={keyboardType}
-        placeholder={placeholder}
-        className="h-10"
-      />
-    </View>
-  );
-}
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-const DAYS = [
-  { dayOfWeek: 0, label: "Sun" },
-  { dayOfWeek: 1, label: "Mon" },
-  { dayOfWeek: 2, label: "Tue" },
-  { dayOfWeek: 3, label: "Wed" },
-  { dayOfWeek: 4, label: "Thu" },
-  { dayOfWeek: 5, label: "Fri" },
-  { dayOfWeek: 6, label: "Sat" },
+type Hour = { dayOfWeek: number; startTime: string; endTime: string; isActive: boolean };
+type SheetName = "business" | "deposit" | "pet" | "travel" | "hours" | "timeoff" | "recipients";
+
+const BLOCK_TYPES = [
+  { key: "time_off", label: "Time off" },
+  { key: "maintenance", label: "Maintenance" },
+  { key: "other", label: "Other" },
 ] as const;
 
-type BusinessHour = {
-  dayOfWeek: number;
-  label: string;
-  startTime: string;
-  endTime: string;
-  isActive: boolean;
-};
+const TIERS = [
+  { key: "short", label: "Tier 1" },
+  { key: "mid", label: "Tier 2" },
+  { key: "long", label: "Tier 3" },
+] as const;
 
+function errorText(err: unknown) {
+  return err instanceof Error ? err.message.replace(/^.*Uncaught (Convex)?Error: /, "") : "Please try again.";
+}
+
+/**
+ * Business settings, read like iOS Settings: each row shows the current value,
+ * and tapping it opens a sheet that edits just that one thing.
+ */
 export default function AdminSettingsScreen() {
-  const businessInfo = useQuery(api.business.get);
-  const depositSettings = useQuery(api.depositSettings.get);
-  const petFeeSettings = useQuery(api.petFeeSettings.get);
-  const travelFeeSettings = useQuery(api.travelFeeSettings.get);
+  const colors = useColors();
+  const business = useQuery(api.business.get);
+  const deposit = useQuery(api.depositSettings.get);
+  const pet = useQuery(api.petFeeSettings.get);
+  const travel = useQuery(api.travelFeeSettings.get);
   const businessHours = useQuery(api.availability.getBusinessHours);
+  const [range] = React.useState(() => {
+    const now = new Date();
+    const iso = (d: Date) => d.toISOString().split("T")[0];
+    return { startDate: iso(now), endDate: iso(new Date(now.getTime() + 365 * 864e5)) };
+  });
+  const timeBlocks = useQuery(api.availability.getBlockedTimes, range);
 
   const updateBusiness = useMutation(api.business.update);
   const updateDeposit = useMutation(api.depositSettings.upsert);
-  const updatePetFees = useMutation(api.petFeeSettings.upsert);
-  const setBusinessHours = useMutation(api.availability.setBusinessHours);
-  const validateTravelOrigin = useAction(
-    api.travelFeeSettings.validateOriginAndUpsert,
-  );
-
-  const [blockRange] = React.useState(() => {
-    const now = new Date();
-    const start = now.toISOString().split("T")[0];
-    const end = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split("T")[0];
-    return { startDate: start, endDate: end };
-  });
-  const timeBlocks = useQuery(api.availability.getBlockedTimes, blockRange);
+  const updatePet = useMutation(api.petFeeSettings.upsert);
+  const setHoursMutation = useMutation(api.availability.setBusinessHours);
   const addTimeBlock = useMutation(api.availability.addTimeBlock);
   const deleteTimeBlock = useMutation(api.availability.deleteTimeBlock);
+  const saveTravel = useAction(api.travelFeeSettings.validateOriginAndUpsert);
 
-  const [blockDate, setBlockDate] = React.useState("");
-  const [blockStart, setBlockStart] = React.useState("09:00");
-  const [blockEnd, setBlockEnd] = React.useState("17:00");
-  const [blockReason, setBlockReason] = React.useState("");
-  const [blockType, setBlockType] = React.useState<"time_off" | "maintenance" | "other">("time_off");
-  const [isAddingBlock, setIsAddingBlock] = React.useState(false);
+  const [sheet, setSheet] = React.useState<SheetName | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [d, setD] = React.useState<Record<string, string>>({});
+  const [flags, setFlags] = React.useState<Record<string, boolean>>({});
+  const [hours, setHours] = React.useState<Hour[]>([]);
+  const [editDay, setEditDay] = React.useState(1);
 
-  const handleAddTimeBlock = async () => {
-    if (!blockDate.trim() || !blockReason.trim()) {
-      Alert.alert("Missing fields", "Enter a date (YYYY-MM-DD) and reason.");
-      return;
-    }
-    setIsAddingBlock(true);
-    try {
-      await addTimeBlock({
-        date: blockDate.trim(),
-        startTime: blockStart.trim() || "09:00",
-        endTime: blockEnd.trim() || "17:00",
-        reason: blockReason.trim(),
-        type: blockType,
-      });
-      setBlockDate("");
-      setBlockReason("");
-      Alert.alert("Time blocked", "Blocked time added to schedule.");
-    } catch (err) {
-      Alert.alert(
-        "Could not block time",
-        err instanceof Error ? err.message : "Try again.",
-      );
-    } finally {
-      setIsAddingBlock(false);
-    }
-  };
+  const field = (k: string) => d[k] ?? "";
+  const setField = (k: string) => (v: string) => setD((x) => ({ ...x, [k]: v }));
+  const flag = (k: string) => flags[k] ?? false;
+  const setFlag = (k: string) => (v: boolean) => setFlags((x) => ({ ...x, [k]: v }));
 
-  const [isEditing, setIsEditing] = React.useState(false);
-  const [isSaving, setIsSaving] = React.useState(false);
-  const [hours, setHours] = React.useState<BusinessHour[]>(() =>
-    DAYS.map((day) => ({
-      ...day,
-      startTime: "08:00",
-      endTime: "18:00",
-      isActive: day.dayOfWeek !== 0,
-    })),
-  );
-
-  const [businessName, setBusinessName] = React.useState("");
-  const [owner, setOwner] = React.useState("");
-  const [address, setAddress] = React.useState("");
-  const [cityStateZip, setCityStateZip] = React.useState("");
-  const [country, setCountry] = React.useState("US");
-  const [depositAmount, setDepositAmount] = React.useState("50");
-  const [petSmall, setPetSmall] = React.useState("40");
-  const [petMedium, setPetMedium] = React.useState("50");
-  const [petLarge, setPetLarge] = React.useState("60");
-  const [petTime, setPetTime] = React.useState("30");
-  const [petActive, setPetActive] = React.useState(true);
-  const [originStreet, setOriginStreet] = React.useState("");
-  const [originCity, setOriginCity] = React.useState("Little Rock");
-  const [originState, setOriginState] = React.useState("AR");
-  const [originZip, setOriginZip] = React.useState("72201");
-  const [freeRadius, setFreeRadius] = React.useState("20");
-  const [shortMax, setShortMax] = React.useState("30");
-  const [midMax, setMidMax] = React.useState("45");
-  const [longMax, setLongMax] = React.useState("60");
-  const [shortFee, setShortFee] = React.useState("0");
-  const [midFee, setMidFee] = React.useState("0");
-  const [longFee, setLongFee] = React.useState("0");
-  const [overageRate, setOverageRate] = React.useState("0");
-  const [shortBuffer, setShortBuffer] = React.useState("15");
-  const [midBuffer, setMidBuffer] = React.useState("30");
-  const [longBuffer, setLongBuffer] = React.useState("45");
-  const [travelActive, setTravelActive] = React.useState(true);
-  const [emailNotifications, setEmailNotifications] = React.useState(true);
-  const [smsNotifications, setSmsNotifications] = React.useState(true);
-  const [marketingEmails, setMarketingEmails] = React.useState(false);
-  const [adminEmailRecipients, setAdminEmailRecipients] = React.useState("");
-  const [adminSmsRecipients, setAdminSmsRecipients] = React.useState("");
-
-  React.useEffect(() => {
-    if (isEditing) return;
-    if (businessInfo) {
-      setBusinessName(businessInfo.name ?? "");
-      setOwner(businessInfo.owner ?? "");
-      setAddress(businessInfo.address ?? "");
-      setCityStateZip(businessInfo.cityStateZip ?? "");
-      setCountry(businessInfo.country ?? "US");
-      setEmailNotifications(
-        businessInfo.notificationSettings?.emailNotifications ?? true,
-      );
-      setSmsNotifications(
-        businessInfo.notificationSettings?.smsNotifications ?? true,
-      );
-      setMarketingEmails(
-        businessInfo.notificationSettings?.marketingEmails ?? false,
-      );
-      setAdminEmailRecipients(
-        (businessInfo.notificationSettings?.adminEmailRecipients ?? []).join(", "),
-      );
-      setAdminSmsRecipients(
-        (businessInfo.notificationSettings?.adminSmsRecipients ?? []).join(", "),
-      );
-    }
-    if (depositSettings) {
-      setDepositAmount(String(depositSettings.amountPerVehicle ?? 50));
-    }
-    if (petFeeSettings) {
-      setPetSmall(String(petFeeSettings.basePriceSmall ?? 40));
-      setPetMedium(String(petFeeSettings.basePriceMedium ?? 50));
-      setPetLarge(String(petFeeSettings.basePriceLarge ?? 60));
-      setPetTime(String(petFeeSettings.timeAddMinutes ?? 30));
-      setPetActive(petFeeSettings.isActive ?? true);
-    }
-    if (travelFeeSettings) {
-      setOriginStreet(travelFeeSettings.originStreet ?? "");
-      setOriginCity(travelFeeSettings.originCity ?? "Little Rock");
-      setOriginState(travelFeeSettings.originState ?? "AR");
-      setOriginZip(travelFeeSettings.originZip ?? "72201");
-      setFreeRadius(String(travelFeeSettings.freeRadiusMiles ?? 20));
-      setShortMax(String(travelFeeSettings.shortRangeMaxMiles ?? 30));
-      setMidMax(String(travelFeeSettings.midRangeMaxMiles ?? 45));
-      setLongMax(String(travelFeeSettings.longRangeMaxMiles ?? 60));
-      setShortFee(String(travelFeeSettings.shortRangeFee ?? 0));
-      setMidFee(String(travelFeeSettings.midRangeFee ?? 0));
-      setLongFee(String(travelFeeSettings.longRangeFee ?? 0));
-      setOverageRate(
-        String(travelFeeSettings.perMileRateAfterLongRange ?? 0),
-      );
-      setShortBuffer(
-        String(travelFeeSettings.shortRangeBufferMinutes ?? 15),
-      );
-      setMidBuffer(String(travelFeeSettings.midRangeBufferMinutes ?? 30));
-      setLongBuffer(
-        String(travelFeeSettings.longRangeBufferMinutes ?? 45),
-      );
-      setTravelActive(travelFeeSettings.isActive ?? true);
-    }
-  }, [
-    businessInfo,
-    depositSettings,
-    petFeeSettings,
-    travelFeeSettings,
-    isEditing,
-  ]);
-
-  React.useEffect(() => {
-    if (!businessHours) return;
-    setHours(
-      DAYS.map((day) => {
-        const existing = businessHours.find(
-          (item) => item.dayOfWeek === day.dayOfWeek,
-        );
+  const notif = business?.notificationSettings;
+  const schedule: Hour[] = React.useMemo(
+    () =>
+      DAYS.map((_, i) => {
+        const h = businessHours?.find((x: any) => x.dayOfWeek === i);
         return {
-          ...day,
-          startTime: existing?.startTime ?? "08:00",
-          endTime: existing?.endTime ?? "18:00",
-          isActive: existing?.isActive ?? day.dayOfWeek !== 0,
+          dayOfWeek: i,
+          startTime: h?.startTime ?? "08:00",
+          endTime: h?.endTime ?? "18:00",
+          isActive: h?.isActive ?? i !== 0,
         };
       }),
-    );
-  }, [businessHours]);
+    [businessHours],
+  );
 
-  const handleSave = async () => {
-    setIsSaving(true);
+  const run = async (task: () => Promise<unknown>) => {
+    setBusy(true);
     try {
-      const parsedEmails = adminEmailRecipients
-        .split(/[\n,]/)
-        .map((v) => v.trim())
-        .filter(Boolean);
-      const parsedSms = adminSmsRecipients
-        .split(/[\n,]/)
-        .map((v) => v.trim())
-        .filter(Boolean);
-
-      await updateBusiness({
-        id: businessInfo?._id,
-        name: businessName.trim(),
-        owner: owner.trim(),
-        address: address.trim(),
-        cityStateZip: cityStateZip.trim(),
-        country: country.trim(),
-        notificationSettings: {
-          emailNotifications,
-          smsNotifications,
-          marketingEmails,
-          adminEmailRecipients: parsedEmails,
-          adminSmsRecipients: parsedSms,
-        },
-      });
-      await updateDeposit({
-        amountPerVehicle: toNumber(depositAmount, 50),
-      });
-      await updatePetFees({
-        basePriceSmall: toNumber(petSmall, 40),
-        basePriceMedium: toNumber(petMedium, 50),
-        basePriceLarge: toNumber(petLarge, 60),
-        timeAddMinutes: toNumber(petTime, 30),
-        isActive: petActive,
-      });
-      await setBusinessHours({
-        schedule: hours.map((hour) => ({
-          dayOfWeek: hour.dayOfWeek,
-          startTime: hour.startTime,
-          endTime: hour.endTime,
-          isActive: hour.isActive,
-        })),
-      });
-
-      try {
-        await validateTravelOrigin({
-          originStreet: originStreet.trim(),
-          originCity: originCity.trim(),
-          originState: originState.trim().toUpperCase(),
-          originZip: originZip.trim(),
-          freeRadiusMiles: toNumber(freeRadius, 20),
-          shortRangeMaxMiles: toNumber(shortMax, 30),
-          midRangeMaxMiles: toNumber(midMax, 45),
-          longRangeMaxMiles: toNumber(longMax, 60),
-          shortRangeFee: toNumber(shortFee, 0),
-          midRangeFee: toNumber(midFee, 0),
-          longRangeFee: toNumber(longFee, 0),
-          perMileRateAfterLongRange: toNumber(overageRate, 0),
-          shortRangeBufferMinutes: toNumber(shortBuffer, 15),
-          midRangeBufferMinutes: toNumber(midBuffer, 30),
-          longRangeBufferMinutes: toNumber(longBuffer, 45),
-          isActive: travelActive,
-        });
-      } catch (travelError) {
-        Alert.alert(
-          "Travel settings not saved",
-          travelError instanceof Error
-            ? `Business, deposit, and pet fees were saved. Travel settings failed: ${travelError.message}`
-            : "Business, deposit, and pet fees were saved, but travel settings could not be updated.",
-        );
-        setIsEditing(false);
-        return;
-      }
-
-      setIsEditing(false);
-      Alert.alert("Settings saved", "Your business settings are updated.");
-    } catch (error) {
-      Alert.alert(
-        "Could not save settings",
-        error instanceof Error ? error.message : "Please try again.",
-      );
+      await task();
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setSheet(null);
+    } catch (err) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Alert.alert("Couldn't save", errorText(err));
     } finally {
-      setIsSaving(false);
+      setBusy(false);
     }
   };
+
+  const saveBusiness = (patch: Partial<{ notificationSettings: any }> & Record<string, any> = {}) =>
+    updateBusiness({
+      id: business?._id,
+      name: business?.name ?? "",
+      owner: business?.owner ?? "",
+      address: business?.address ?? "",
+      cityStateZip: business?.cityStateZip ?? "",
+      country: business?.country ?? "US",
+      notificationSettings: {
+        emailNotifications: notif?.emailNotifications ?? true,
+        smsNotifications: notif?.smsNotifications ?? true,
+        marketingEmails: notif?.marketingEmails ?? false,
+        adminEmailRecipients: notif?.adminEmailRecipients ?? [],
+        adminSmsRecipients: notif?.adminSmsRecipients ?? [],
+      },
+      ...patch,
+    } as any);
+
+  const open = (name: SheetName, day?: number) => {
+    setD({
+      name: business?.name ?? "",
+      owner: business?.owner ?? "",
+      address: business?.address ?? "",
+      cityStateZip: business?.cityStateZip ?? "",
+      country: business?.country ?? "US",
+      deposit: String(deposit?.amountPerVehicle ?? 50),
+      petSmall: String(pet?.basePriceSmall ?? 40),
+      petMedium: String(pet?.basePriceMedium ?? 50),
+      petLarge: String(pet?.basePriceLarge ?? 60),
+      petTime: String(pet?.timeAddMinutes ?? 30),
+      originStreet: travel?.originStreet ?? "",
+      originCity: travel?.originCity ?? "Little Rock",
+      originState: travel?.originState ?? "AR",
+      originZip: travel?.originZip ?? "",
+      freeRadius: String(travel?.freeRadiusMiles ?? 20),
+      shortMax: String(travel?.shortRangeMaxMiles ?? 30),
+      midMax: String(travel?.midRangeMaxMiles ?? 45),
+      longMax: String(travel?.longRangeMaxMiles ?? 60),
+      shortFee: String(travel?.shortRangeFee ?? 0),
+      midFee: String(travel?.midRangeFee ?? 0),
+      longFee: String(travel?.longRangeFee ?? 0),
+      shortBuffer: String(travel?.shortRangeBufferMinutes ?? 15),
+      midBuffer: String(travel?.midRangeBufferMinutes ?? 30),
+      longBuffer: String(travel?.longRangeBufferMinutes ?? 45),
+      overage: String(travel?.perMileRateAfterLongRange ?? 0),
+      emails: (notif?.adminEmailRecipients ?? []).join(", "),
+      phones: (notif?.adminSmsRecipients ?? []).join(", "),
+      blockDate: (() => {
+        const t = new Date();
+        return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+      })(),
+      blockStart: "09:00",
+      blockEnd: "17:00",
+      blockReason: "",
+      blockType: "time_off",
+    });
+    setFlags({ petOn: pet?.isActive ?? true, travelOn: travel?.isActive ?? true, allDay: true });
+    setHours(schedule);
+    if (day !== undefined) setEditDay(day);
+    setSheet(name);
+  };
+
+  if (business === undefined) {
+    return (
+      <Screen native>
+        <ActivityIndicator color={colors.accent} />
+      </Screen>
+    );
+  }
+
+  const travelSummary = travel?.isActive ? `Free within ${travel.freeRadiusMiles} mi` : "Off";
+  const petSummary = pet?.isActive
+    ? pet.basePriceSmall === pet.basePriceLarge
+      ? `${formatMoney(pet.basePriceSmall)} per vehicle`
+      : `${formatMoney(pet.basePriceSmall)}–${formatMoney(pet.basePriceLarge)}`
+    : "Off";
+  const day = hours[editDay] ?? schedule[editDay];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
 
   return (
     <Screen native>
-      <HeaderActions
-        actions={[
-          {
-            sf: isEditing ? "xmark" : "square.and.pencil",
-            label: isEditing ? "Cancel editing" : "Edit settings",
-            onPress: () => setIsEditing((value) => !value),
-          },
-        ]}
-      />
+      {/* The business at a glance */}
+      <Section>
+        <Row
+          first
+          title={business?.name || "Your business"}
+          subtitle={[business?.owner, [business?.address, business?.cityStateZip].filter(Boolean).join(", ")].filter(Boolean).join("\n")}
+          leading={<IconTile sf="building.2.fill" tint={colors.accent} />}
+          action="Edit"
+          onPress={() => open("business")}
+        />
+      </Section>
 
-      <Card className="border border-border">
-        <CardHeader className="flex-row items-center gap-3 pb-2">
-          <View className="h-9 w-9 items-center justify-center rounded-xl bg-accent/10">
-            <MapPin size={18} color={THEME.light.accent} />
-          </View>
-          <View className="flex-1">
-            <CardTitle className="text-base">
-              {businessInfo?.name || "River City Mobile Detailing"}
-            </CardTitle>
-            <Text className="text-xs text-muted-foreground">
-              {businessInfo?.cityStateZip || "Central Arkansas"}
-            </Text>
-          </View>
-        </CardHeader>
-        {isEditing ? (
-          <CardContent className="gap-3 p-4">
-            <Field
-              label="Business name"
-              value={businessName}
-              onChangeText={setBusinessName}
-              placeholder="River City Mobile Detailing"
-            />
-            <Field
-              label="Owner"
-              value={owner}
-              onChangeText={setOwner}
-              placeholder="Owner name"
-            />
-            <Field
-              label="Address"
-              value={address}
-              onChangeText={setAddress}
-              placeholder="Street address"
-            />
-            <View className="flex-row gap-2">
-              <Field
-                label="City, state ZIP"
-                value={cityStateZip}
-                onChangeText={setCityStateZip}
-                placeholder="Little Rock, AR 72201"
-              />
-              <Field
-                label="Country"
-                value={country}
-                onChangeText={setCountry}
-                placeholder="US"
-              />
-            </View>
-          </CardContent>
+      <Section title="Booking & fees" footer="These apply to new bookings right away.">
+        <Row
+          first
+          title="Booking deposit"
+          value={`${formatMoney(deposit?.amountPerVehicle ?? 0)} / vehicle`}
+          leading={<IconTile sf="creditcard.fill" tint="#2f9e5b" />}
+          onPress={() => open("deposit")}
+        />
+        <Row
+          title="Pet hair fee"
+          value={petSummary}
+          leading={<IconTile sf="pawprint.fill" tint="#c9772a" />}
+          onPress={() => open("pet")}
+        />
+        <Row
+          title="Travel fees"
+          value={travelSummary}
+          leading={<IconTile sf="car.fill" tint="#5b6ee1" />}
+          onPress={() => open("travel")}
+        />
+      </Section>
+
+      <Section title="Hours">
+        {schedule.map((h, i) => (
+          <Row
+            key={h.dayOfWeek}
+            first={i === 0}
+            title={DAYS[h.dayOfWeek]}
+            value={h.isActive ? `${formatTime(h.startTime)} – ${formatTime(h.endTime)}` : "Closed"}
+            onPress={() => open("hours", h.dayOfWeek)}
+          />
+        ))}
+      </Section>
+
+      <Section title="Time off" footer="Blocked times can't be booked.">
+        {(timeBlocks ?? []).map((tb: any, i: number) => (
+          <Row
+            key={tb._id}
+            first={i === 0}
+            title={`${formatDay(tb.date)} · ${formatTime(tb.startTime)}–${formatTime(tb.endTime)}`}
+            subtitle={tb.reason}
+            action="Remove"
+            onPress={() =>
+              Alert.alert("Remove this time off?", "Customers can book this time again.", [
+                { text: "Keep", style: "cancel" },
+                { text: "Remove", style: "destructive", onPress: () => void deleteTimeBlock({ timeBlockId: tb._id }) },
+              ])
+            }
+          />
+        ))}
+        <Row
+          first={!timeBlocks?.length}
+          title="Add time off"
+          leading={<IconTile sf="calendar.badge.minus" tint="#d14a4a" />}
+          onPress={() => open("timeoff")}
+        />
+      </Section>
+
+      <Section title="Notifications">
+        <ToggleRow
+          first
+          label="Email notifications"
+          value={notif?.emailNotifications ?? true}
+          onValueChange={(v) => void saveBusiness({ notificationSettings: { ...notif, emailNotifications: v } })}
+        />
+        <ToggleRow
+          label="Text notifications"
+          value={notif?.smsNotifications ?? true}
+          onValueChange={(v) => void saveBusiness({ notificationSettings: { ...notif, smsNotifications: v } })}
+        />
+        <ToggleRow
+          label="Marketing emails"
+          value={notif?.marketingEmails ?? false}
+          onValueChange={(v) => void saveBusiness({ notificationSettings: { ...notif, marketingEmails: v } })}
+        />
+        <Row
+          title="Who gets alerts"
+          subtitle={
+            [
+              notif?.adminEmailRecipients?.length ? `${notif.adminEmailRecipients.length} email` : null,
+              notif?.adminSmsRecipients?.length ? `${notif.adminSmsRecipients.length} phone` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "No one yet"
+          }
+          onPress={() => open("recipients")}
+        />
+      </Section>
+
+      {/* ── Sheets ── */}
+      <Sheet
+        visible={sheet === "business"}
+        title="Business"
+        onClose={() => setSheet(null)}
+        busy={busy}
+        confirmDisabled={!field("name").trim()}
+        onConfirm={() =>
+          void run(() =>
+            saveBusiness({
+              name: field("name").trim(),
+              owner: field("owner").trim(),
+              address: field("address").trim(),
+              cityStateZip: field("cityStateZip").trim(),
+              country: field("country").trim() || "US",
+            }),
+          )
+        }
+      >
+        <Section>
+          <FieldRow first label="Name" value={field("name")} onChangeText={setField("name")} placeholder="Business name" />
+          <FieldRow label="Owner" value={field("owner")} onChangeText={setField("owner")} placeholder="Your name" />
+        </Section>
+        <Section title="Address">
+          <TextRow first value={field("address")} onChangeText={setField("address")} placeholder="Street" />
+          <TextRow value={field("cityStateZip")} onChangeText={setField("cityStateZip")} placeholder="City, state ZIP" />
+          <FieldRow label="Country" value={field("country")} onChangeText={setField("country")} />
+        </Section>
+      </Sheet>
+
+      <Sheet
+        visible={sheet === "deposit"}
+        title="Booking deposit"
+        onClose={() => setSheet(null)}
+        busy={busy}
+        onConfirm={() => void run(() => updateDeposit({ amountPerVehicle: num(field("deposit"), 50) }))}
+      >
+        <Section footer="Charged per vehicle when a customer books online, to hold their spot. It comes off the final invoice.">
+          <FieldRow first label="Per vehicle" value={field("deposit")} onChangeText={setField("deposit")} keyboardType="decimal-pad" prefix="$" />
+        </Section>
+      </Sheet>
+
+      <Sheet
+        visible={sheet === "pet"}
+        title="Pet hair fee"
+        onClose={() => setSheet(null)}
+        busy={busy}
+        onConfirm={() =>
+          void run(() =>
+            updatePet({
+              basePriceSmall: num(field("petSmall")),
+              basePriceMedium: num(field("petMedium")),
+              basePriceLarge: num(field("petLarge")),
+              timeAddMinutes: num(field("petTime"), 30),
+              isActive: flag("petOn"),
+            }),
+          )
+        }
+      >
+        <Section footer="Added per vehicle when a customer says there's pet hair.">
+          <ToggleRow first label="Charge for pet hair" value={flag("petOn")} onValueChange={setFlag("petOn")} />
+        </Section>
+        {flag("petOn") ? (
+          <>
+            <Section title="Fee by vehicle size">
+              <FieldRow first label="Small" value={field("petSmall")} onChangeText={setField("petSmall")} keyboardType="decimal-pad" prefix="$" />
+              <FieldRow label="Standard / mid-size" value={field("petMedium")} onChangeText={setField("petMedium")} keyboardType="decimal-pad" prefix="$" />
+              <FieldRow label="Large SUV / truck" value={field("petLarge")} onChangeText={setField("petLarge")} keyboardType="decimal-pad" prefix="$" />
+            </Section>
+            <Section>
+              <FieldRow first label="Extra time" value={field("petTime")} onChangeText={setField("petTime")} keyboardType="number-pad" suffix="min" />
+            </Section>
+          </>
         ) : null}
-      </Card>
+      </Sheet>
 
-      <Card className="border border-border">
-        <CardContent className="gap-2.5 p-4">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-row items-center gap-2">
-              <CreditCard size={18} color={THEME.light.accent} />
-              <Text className="font-bold text-sm">Online Booking Deposit</Text>
-            </View>
-            <Badge variant="accent" size="sm" label="Active" />
-          </View>
-          <Text className="text-xs text-muted-foreground">
-            Collected per vehicle during online checkout to secure appointment
-            slots.
-          </Text>
-          {isEditing ? (
-            <Field
-              label="Deposit per vehicle"
-              value={depositAmount}
-              onChangeText={setDepositAmount}
-              keyboardType="decimal-pad"
+      <Sheet
+        visible={sheet === "travel"}
+        title="Travel fees"
+        onClose={() => setSheet(null)}
+        busy={busy}
+        onConfirm={() =>
+          void run(() =>
+            saveTravel({
+              originStreet: field("originStreet").trim(),
+              originCity: field("originCity").trim(),
+              originState: field("originState").trim().toUpperCase(),
+              originZip: field("originZip").trim(),
+              freeRadiusMiles: num(field("freeRadius"), 20),
+              shortRangeMaxMiles: num(field("shortMax"), 30),
+              midRangeMaxMiles: num(field("midMax"), 45),
+              longRangeMaxMiles: num(field("longMax"), 60),
+              shortRangeFee: num(field("shortFee")),
+              midRangeFee: num(field("midFee")),
+              longRangeFee: num(field("longFee")),
+              perMileRateAfterLongRange: num(field("overage")),
+              shortRangeBufferMinutes: num(field("shortBuffer"), 15),
+              midRangeBufferMinutes: num(field("midBuffer"), 30),
+              longRangeBufferMinutes: num(field("longBuffer"), 45),
+              isActive: flag("travelOn"),
+            }),
+          )
+        }
+      >
+        <Section>
+          <ToggleRow first label="Charge for travel" value={flag("travelOn")} onValueChange={setFlag("travelOn")} />
+        </Section>
+        <Section title="Distance is measured from" footer="We check this address with Maps when you save.">
+          <TextRow first value={field("originStreet")} onChangeText={setField("originStreet")} placeholder="Street" />
+          <FieldRow label="City" value={field("originCity")} onChangeText={setField("originCity")} />
+          <FieldRow label="State" value={field("originState")} onChangeText={setField("originState")} autoCapitalize="characters" />
+          <FieldRow label="ZIP" value={field("originZip")} onChangeText={setField("originZip")} keyboardType="number-pad" />
+        </Section>
+        <Section footer="Travel is free inside this distance.">
+          <FieldRow first label="Free within" value={field("freeRadius")} onChangeText={setField("freeRadius")} keyboardType="decimal-pad" suffix="mi" />
+        </Section>
+        {TIERS.map((t, i) => {
+          const from = i === 0 ? field("freeRadius") : field(`${TIERS[i - 1].key}Max`);
+          return (
+            <Section key={t.key} title={`${t.label} · ${from || "…"}–${field(`${t.key}Max`) || "…"} mi`}>
+              <FieldRow first label="Up to" value={field(`${t.key}Max`)} onChangeText={setField(`${t.key}Max`)} keyboardType="decimal-pad" suffix="mi" />
+              <FieldRow label="Fee" value={field(`${t.key}Fee`)} onChangeText={setField(`${t.key}Fee`)} keyboardType="decimal-pad" prefix="$" />
+              <FieldRow label="Drive time added" value={field(`${t.key}Buffer`)} onChangeText={setField(`${t.key}Buffer`)} keyboardType="number-pad" suffix="min" />
+            </Section>
+          );
+        })}
+        <Section footer={`For every mile past ${field("longMax") || "tier 3"} mi.`}>
+          <FieldRow first label="Beyond tier 3" value={field("overage")} onChangeText={setField("overage")} keyboardType="decimal-pad" prefix="$" suffix="/ mi" />
+        </Section>
+      </Sheet>
+
+      <Sheet
+        visible={sheet === "hours"}
+        title={DAYS[editDay]}
+        onClose={() => setSheet(null)}
+        busy={busy}
+        onConfirm={() => void run(() => setHoursMutation({ schedule: hours }))}
+      >
+        {day ? (
+          <Section>
+            <ToggleRow
+              first
+              label="Open"
+              value={day.isActive}
+              onValueChange={(v) => setHours((hs) => hs.map((h) => (h.dayOfWeek === editDay ? { ...h, isActive: v } : h)))}
             />
-          ) : (
-            <View className="flex-row items-center justify-between border-t border-border pt-2 mt-1">
-              <Text className="text-xs text-muted-foreground">Deposit Rate</Text>
-              <Text className="text-base font-extrabold text-accent">
-                ${depositSettings?.amountPerVehicle ?? 50}.00 / vehicle
-              </Text>
-            </View>
-          )}
-        </CardContent>
-      </Card>
+            {day.isActive ? (
+              <>
+                <DateTimeRow
+                  mode="time"
+                  label="Opens"
+                  value={day.startTime}
+                  onChange={(v) => setHours((hs) => hs.map((h) => (h.dayOfWeek === editDay ? { ...h, startTime: v } : h)))}
+                />
+                <DateTimeRow
+                  mode="time"
+                  label="Closes"
+                  value={day.endTime}
+                  onChange={(v) => setHours((hs) => hs.map((h) => (h.dayOfWeek === editDay ? { ...h, endTime: v } : h)))}
+                />
+              </>
+            ) : null}
+          </Section>
+        ) : null}
+        <Section>
+          <Row
+            first
+            title={`Use these hours for every open day`}
+            action="Apply"
+            onPress={() =>
+              setHours((hs) => hs.map((h) => (h.isActive ? { ...h, startTime: day.startTime, endTime: day.endTime } : h)))
+            }
+          />
+        </Section>
+      </Sheet>
 
-      <Card className="border border-border">
-        <CardContent className="gap-2.5 p-4">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-row items-center gap-2">
-              <Dog size={18} color={THEME.light.accent} />
-              <Text className="font-bold text-sm">Pet Hair Extraction Fees</Text>
-            </View>
-            <Badge
-              variant={petFeeSettings?.isActive ? "success" : "secondary"}
-              size="sm"
-              label={petFeeSettings?.isActive ? "Enabled" : "Disabled"}
-            />
-          </View>
-          <Text className="text-xs text-muted-foreground">
-            Applied per vehicle when pet hair extraction is selected.
-          </Text>
-          {isEditing ? (
-            <View className="gap-3">
-              <View className="flex-row gap-2">
-                <Field
-                  label="Small"
-                  value={petSmall}
-                  onChangeText={setPetSmall}
-                  keyboardType="decimal-pad"
-                />
-                <Field
-                  label="Standard"
-                  value={petMedium}
-                  onChangeText={setPetMedium}
-                  keyboardType="decimal-pad"
-                />
-                <Field
-                  label="Large"
-                  value={petLarge}
-                  onChangeText={setPetLarge}
-                  keyboardType="decimal-pad"
-                />
-              </View>
-              <View className="flex-row gap-2">
-                <Field
-                  label="Extra minutes"
-                  value={petTime}
-                  onChangeText={setPetTime}
-                  keyboardType="number-pad"
-                />
-                <View className="flex-1 justify-end">
-                  <Switch
-                    label="Pet fees active"
-                    value={petActive}
-                    onValueChange={setPetActive}
-                    containerClassName="p-3"
-                  />
-                </View>
-              </View>
-            </View>
-          ) : (
-            <View className="gap-1.5 border-t border-border pt-2 mt-1">
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs text-muted-foreground">Small Vehicle Fee</Text>
-                <Text className="text-xs font-bold">${petFeeSettings?.basePriceSmall ?? 40}.00</Text>
-              </View>
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs text-muted-foreground">Standard / Mid-Size Fee</Text>
-                <Text className="text-xs font-bold">${petFeeSettings?.basePriceMedium ?? 50}.00</Text>
-              </View>
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs text-muted-foreground">Large SUV / Truck Fee</Text>
-                <Text className="text-xs font-bold">${petFeeSettings?.basePriceLarge ?? 60}.00</Text>
-              </View>
-            </View>
-          )}
-        </CardContent>
-      </Card>
+      <Sheet
+        visible={sheet === "timeoff"}
+        title="Add time off"
+        confirmLabel="Add"
+        onClose={() => setSheet(null)}
+        busy={busy}
+        confirmDisabled={!field("blockDate") || !field("blockReason").trim()}
+        onConfirm={() =>
+          void run(() =>
+            addTimeBlock({
+              date: field("blockDate"),
+              startTime: flag("allDay") ? "00:00" : field("blockStart"),
+              endTime: flag("allDay") ? "23:59" : field("blockEnd"),
+              reason: field("blockReason").trim(),
+              type: field("blockType") as "time_off" | "maintenance" | "other",
+            }),
+          )
+        }
+      >
+        <Section>
+          <DateTimeRow first mode="date" label="Date" value={field("blockDate")} onChange={setField("blockDate")} minimumDate={today} />
+          <ToggleRow label="All day" value={flag("allDay")} onValueChange={setFlag("allDay")} />
+          {!flag("allDay") ? (
+            <>
+              <DateTimeRow mode="time" label="From" value={field("blockStart")} onChange={setField("blockStart")} />
+              <DateTimeRow mode="time" label="Until" value={field("blockEnd")} onChange={setField("blockEnd")} />
+            </>
+          ) : null}
+        </Section>
+        <Section>
+          <ChoiceRow first label="Kind" options={BLOCK_TYPES} value={field("blockType") as any} onChange={setField("blockType")} />
+          <TextRow value={field("blockReason")} onChangeText={setField("blockReason")} placeholder="Reason, e.g. Holiday" />
+        </Section>
+      </Sheet>
 
-      <Card className="border border-border">
-        <CardContent className="gap-2.5 p-4">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-row items-center gap-2">
-              <Navigation size={18} color={THEME.light.accent} />
-              <Text className="font-bold text-sm">Travel Fee Rules</Text>
-            </View>
-            <Badge
-              variant={travelFeeSettings?.isActive ? "success" : "secondary"}
-              size="sm"
-              label={travelFeeSettings?.isActive ? "Enabled" : "Disabled"}
-            />
-          </View>
-          {isEditing ? (
-            <View className="gap-3">
-              <Field
-                label="Origin street"
-                value={originStreet}
-                onChangeText={setOriginStreet}
-                placeholder="Origin address"
-              />
-              <View className="flex-row gap-2">
-                <Field label="City" value={originCity} onChangeText={setOriginCity} />
-                <Field label="State" value={originState} onChangeText={setOriginState} />
-                <Field
-                  label="ZIP"
-                  value={originZip}
-                  onChangeText={setOriginZip}
-                  keyboardType="number-pad"
-                />
-              </View>
-              <View className="flex-row gap-2">
-                <Field
-                  label="Free radius"
-                  value={freeRadius}
-                  onChangeText={setFreeRadius}
-                  keyboardType="decimal-pad"
-                />
-                <Field
-                  label="Tier 1 max"
-                  value={shortMax}
-                  onChangeText={setShortMax}
-                  keyboardType="decimal-pad"
-                />
-                <Field
-                  label="Tier 2 max"
-                  value={midMax}
-                  onChangeText={setMidMax}
-                  keyboardType="decimal-pad"
-                />
-              </View>
-              <View className="flex-row gap-2">
-                <Field
-                  label="Tier 3 max"
-                  value={longMax}
-                  onChangeText={setLongMax}
-                  keyboardType="decimal-pad"
-                />
-                <Field
-                  label="Overage / mile"
-                  value={overageRate}
-                  onChangeText={setOverageRate}
-                  keyboardType="decimal-pad"
-                />
-              </View>
-              <View className="flex-row gap-2">
-                <Field
-                  label="Tier 1 fee"
-                  value={shortFee}
-                  onChangeText={setShortFee}
-                  keyboardType="decimal-pad"
-                />
-                <Field
-                  label="Tier 2 fee"
-                  value={midFee}
-                  onChangeText={setMidFee}
-                  keyboardType="decimal-pad"
-                />
-                <Field
-                  label="Tier 3 fee"
-                  value={longFee}
-                  onChangeText={setLongFee}
-                  keyboardType="decimal-pad"
-                />
-              </View>
-              <View className="flex-row gap-2">
-                <Field
-                  label="Tier 1 buffer"
-                  value={shortBuffer}
-                  onChangeText={setShortBuffer}
-                  keyboardType="number-pad"
-                />
-                <Field
-                  label="Tier 2 buffer"
-                  value={midBuffer}
-                  onChangeText={setMidBuffer}
-                  keyboardType="number-pad"
-                />
-                <Field
-                  label="Tier 3 buffer"
-                  value={longBuffer}
-                  onChangeText={setLongBuffer}
-                  keyboardType="number-pad"
-                />
-              </View>
-              <Switch
-                label="Travel fees active"
-                value={travelActive}
-                onValueChange={setTravelActive}
-              />
-            </View>
-          ) : (
-            <View className="gap-1.5 border-t border-border pt-2 mt-1">
-              <Text className="text-xs text-muted-foreground">
-                {travelFeeSettings?.originStreet
-                  ? `${travelFeeSettings.originStreet}, `
-                  : ""}
-                {travelFeeSettings?.originCity || "Little Rock"},{" "}
-                {travelFeeSettings?.originState || "AR"}{" "}
-                {travelFeeSettings?.originZip || "72201"}
-              </Text>
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs text-muted-foreground">Free radius</Text>
-                <Text className="text-xs font-bold">
-                  {travelFeeSettings?.freeRadiusMiles ?? 20} miles
-                </Text>
-              </View>
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs text-muted-foreground">Tier fees</Text>
-                <Text className="text-xs font-bold">
-                  ${travelFeeSettings?.shortRangeFee ?? 0} / $
-                  {travelFeeSettings?.midRangeFee ?? 0} / $
-                  {travelFeeSettings?.longRangeFee ?? 0}
-                </Text>
-              </View>
-            </View>
-          )}
-        </CardContent>
-      </Card>
+      <Sheet
+        visible={sheet === "recipients"}
+        title="Who gets alerts"
+        onClose={() => setSheet(null)}
+        busy={busy}
+        onConfirm={() =>
+          void run(() =>
+            saveBusiness({
+              notificationSettings: {
+                ...notif,
+                emailNotifications: notif?.emailNotifications ?? true,
+                smsNotifications: notif?.smsNotifications ?? true,
+                marketingEmails: notif?.marketingEmails ?? false,
+                adminEmailRecipients: list(field("emails")),
+                adminSmsRecipients: list(field("phones")),
+              },
+            }),
+          )
+        }
+      >
+        <Section title="Email" footer="Separate addresses with commas.">
+          <TextRow first value={field("emails")} onChangeText={setField("emails")} placeholder="you@example.com" multiline />
+        </Section>
+        <Section title="Text messages" footer="Use full numbers, like +15015551234.">
+          <TextRow first value={field("phones")} onChangeText={setField("phones")} placeholder="+15015551234" multiline />
+        </Section>
+      </Sheet>
 
-      <Card className="border border-border">
-        <CardContent className="gap-3 p-4">
-          <View className="flex-row items-center gap-2">
-            <Clock size={18} color={THEME.light.accent} />
-            <Text className="font-bold text-sm">Business Hours</Text>
-          </View>
-          {isEditing ? (
-            <View className="gap-2">
-              {hours.map((hour) => (
-                <View
-                  key={hour.dayOfWeek}
-                  className="flex-row items-center gap-2"
-                >
-                  <Text className="w-9 text-xs font-semibold">
-                    {hour.label}
-                  </Text>
-                  <Host matchContents>
-                    <ExpoSwitch
-                      value={hour.isActive}
-                      onValueChange={(value) =>
-                        setHours((prev) =>
-                          prev.map((item) =>
-                            item.dayOfWeek === hour.dayOfWeek
-                              ? { ...item, isActive: value }
-                              : item,
-                          ),
-                        )
-                      }
-                    />
-                  </Host>
-                  <Input
-                    value={hour.startTime}
-                    onChangeText={(value) =>
-                      setHours((prev) =>
-                        prev.map((item) =>
-                          item.dayOfWeek === hour.dayOfWeek
-                            ? { ...item, startTime: value }
-                            : item,
-                        ),
-                      )
-                    }
-                    placeholder="08:00"
-                    className="h-10 flex-1"
-                  />
-                  <Input
-                    value={hour.endTime}
-                    onChangeText={(value) =>
-                      setHours((prev) =>
-                        prev.map((item) =>
-                          item.dayOfWeek === hour.dayOfWeek
-                            ? { ...item, endTime: value }
-                            : item,
-                        ),
-                      )
-                    }
-                    placeholder="18:00"
-                    className="h-10 flex-1"
-                  />
-                </View>
-              ))}
-            </View>
-          ) : (
-            <View className="gap-1.5">
-              {hours
-                .filter((hour) => hour.isActive)
-                .map((hour) => (
-                  <View
-                    key={hour.dayOfWeek}
-                    className="flex-row items-center justify-between"
-                  >
-                    <Text className="text-xs text-muted-foreground">
-                      {hour.label}
-                    </Text>
-                    <Text className="text-xs font-semibold">
-                      {hour.startTime} – {hour.endTime}
-                    </Text>
-                  </View>
-                ))}
-            </View>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Blocked Times / Time Off */}
-      <Card className="border border-border">
-        <CardContent className="gap-3 p-4">
-          <Text className="text-sm font-bold">Blocked Times &amp; Time Off</Text>
-          {timeBlocks?.length ? (
-            <View className="gap-2">
-              {timeBlocks.map((tb: any) => (
-                <View
-                  key={tb._id}
-                  className="flex-row items-center justify-between rounded-xl border border-border px-3 py-2"
-                >
-                  <View className="flex-1 pr-2">
-                    <Text className="text-xs font-bold">
-                      {formatDay(tb.date)} · {formatTime(tb.startTime)}–{formatTime(tb.endTime)}
-                    </Text>
-                    <Text className="text-[11px] text-muted-foreground">
-                      {tb.reason} ({tb.type.replace("_", " ")})
-                    </Text>
-                  </View>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onPress={() => void deleteTimeBlock({ timeBlockId: tb._id })}
-                  >
-                    <Text className="text-xs font-bold text-white">Remove</Text>
-                  </Button>
-                </View>
-              ))}
-            </View>
-          ) : (
-            <Text className="text-xs text-muted-foreground">
-              No upcoming blocked times.
-            </Text>
-          )}
-
-          <View className="gap-2 border-t border-border pt-3">
-            <Text className="text-xs font-semibold">Block Date / Hours</Text>
-            <Input
-              label="Date (YYYY-MM-DD)"
-              value={blockDate}
-              onChangeText={setBlockDate}
-              placeholder="2026-12-25"
-            />
-            <View className="flex-row gap-2">
-              <View className="flex-1">
-                <Input
-                  label="Start"
-                  value={blockStart}
-                  onChangeText={setBlockStart}
-                  placeholder="09:00"
-                />
-              </View>
-              <View className="flex-1">
-                <Input
-                  label="End"
-                  value={blockEnd}
-                  onChangeText={setBlockEnd}
-                  placeholder="17:00"
-                />
-              </View>
-            </View>
-            <View className="flex-row gap-1.5">
-              {(["time_off", "maintenance", "other"] as const).map((t) => (
-                <Pressable
-                  key={t}
-                  onPress={() => setBlockType(t)}
-                  className={`rounded-full border px-3 py-1 ${
-                    blockType === t
-                      ? "border-accent bg-accent/15"
-                      : "border-border bg-card"
-                  }`}
-                >
-                  <Text
-                    className={`text-xs font-semibold capitalize ${
-                      blockType === t ? "text-accent" : "text-muted-foreground"
-                    }`}
-                  >
-                    {t.replace("_", " ")}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <Input
-              label="Reason"
-              value={blockReason}
-              onChangeText={setBlockReason}
-              placeholder="Holiday, equipment maintenance, etc."
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              onPress={handleAddTimeBlock}
-              disabled={isAddingBlock}
-            >
-              <Text className="text-xs font-semibold">
-                {isAddingBlock ? "Adding..." : "Add Time Block"}
-              </Text>
-            </Button>
-          </View>
-        </CardContent>
-      </Card>
-
-      {/* Admin Notifications */}
-      <Card className="border border-border">
-        <CardContent className="gap-3 p-4">
-          <Text className="text-sm font-bold">Notifications</Text>
-          {isEditing ? (
-            <View className="gap-3">
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs font-semibold">Email Notifications</Text>
-                <Host matchContents>
-                  <Switch
-                    value={emailNotifications}
-                    onValueChange={setEmailNotifications}
-                  />
-                </Host>
-              </View>
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs font-semibold">SMS Notifications</Text>
-                <Host matchContents>
-                  <Switch
-                    value={smsNotifications}
-                    onValueChange={setSmsNotifications}
-                  />
-                </Host>
-              </View>
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs font-semibold">Marketing Emails</Text>
-                <Host matchContents>
-                  <Switch
-                    value={marketingEmails}
-                    onValueChange={setMarketingEmails}
-                  />
-                </Host>
-              </View>
-              <Input
-                label="Admin Email Recipients (comma-separated)"
-                value={adminEmailRecipients}
-                onChangeText={setAdminEmailRecipients}
-                placeholder="admin@rivercitymd.com"
-                autoCapitalize="none"
-              />
-              <Input
-                label="Admin SMS Recipients (comma-separated)"
-                value={adminSmsRecipients}
-                onChangeText={setAdminSmsRecipients}
-                placeholder="+15014547140"
-              />
-            </View>
-          ) : (
-            <View className="gap-1.5">
-              <Text className="text-xs text-muted-foreground">
-                Email alerts: {emailNotifications ? "On" : "Off"} · SMS alerts:{" "}
-                {smsNotifications ? "On" : "Off"} · Marketing:{" "}
-                {marketingEmails ? "On" : "Off"}
-              </Text>
-              {adminEmailRecipients ? (
-                <Text className="text-xs text-muted-foreground">
-                  Email list: {adminEmailRecipients}
-                </Text>
-              ) : null}
-              {adminSmsRecipients ? (
-                <Text className="text-xs text-muted-foreground">
-                  SMS list: {adminSmsRecipients}
-                </Text>
-              ) : null}
-            </View>
-          )}
-        </CardContent>
-      </Card>
-
-      {isEditing ? (
-        <Button
-          size="lg"
-          onPress={handleSave}
-          disabled={isSaving}
-          className="w-full flex-row items-center justify-center gap-2"
-        >
-          {isSaving ? (
-            <ActivityIndicator size="small" color={THEME.light.primaryForeground} />
-          ) : (
-            <Text className="font-bold text-primary-foreground">
-              Save Settings
-            </Text>
-          )}
-        </Button>
+      {!business ? (
+        <Text className="text-center text-[13px] text-muted-foreground">No business profile yet. Tap the first row to add one.</Text>
       ) : null}
-
-      <View className="flex-row items-center gap-2 rounded-xl border border-border bg-card p-3">
-        <Clock size={16} color={THEME.light.mutedForeground} />
-        <Text className="flex-1 text-xs text-muted-foreground">
-          Changes apply to new bookings immediately. Stripe products update in
-          the background.
-        </Text>
-      </View>
+      <View className="h-2" />
     </Screen>
   );
 }

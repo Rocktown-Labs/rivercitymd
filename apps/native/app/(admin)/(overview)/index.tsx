@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Linking, Platform, Pressable, View } from "react-native";
+import { Linking, Platform, Pressable, View, StyleSheet } from "react-native";
 import { useQuery } from "convex/react";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { router } from "expo-router";
@@ -39,7 +39,7 @@ function countdown(apt: { scheduledDate: string; scheduledTime: string }, now: D
   return days === 1 ? "Tomorrow" : `in ${days} days`;
 }
 
-function NextUpCard({ apt, now }: { apt: any; now: Date }) {
+function NextUpCard({ apt, sameDay, now }: { apt: any; sameDay: any[]; now: Date }) {
   const service = apt.services?.find(Boolean)?.name;
   const vehicle = vehicleLabel(apt.vehicles?.find(Boolean));
   const address = [apt.location?.street, apt.location?.city].filter(Boolean).join(", ");
@@ -97,6 +97,40 @@ function NextUpCard({ apt, now }: { apt: any; now: Date }) {
             </Text>
           ) : null}
         </View>
+
+        {sameDay.length ? (
+          <View className="gap-0.5 rounded-2xl" style={{ backgroundColor: "rgba(255,255,255,0.07)" }}>
+            <Text className="px-3.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[1.2px] text-white/50">
+              Then, same day · {sameDay.length} more
+            </Text>
+            {sameDay.slice(0, 3).map((a: any, i: number) => (
+              <Pressable
+                key={a._id}
+                accessibilityRole="button"
+                accessibilityLabel={`${formatTime(a.scheduledTime)}, ${a.user?.name ?? "Customer"}`}
+                onPress={() => router.push(appointmentHref("(overview)", a._id) as any)}
+                className="flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-60"
+                style={i > 0 ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.12)" } : undefined}
+              >
+                <Text className="w-[68px] text-[14px] font-semibold text-white">{formatTime(a.scheduledTime)}</Text>
+                <View className="flex-1">
+                  <Text className="text-[14px] font-medium text-white" numberOfLines={1}>
+                    {a.user?.name ?? "Customer"}
+                  </Text>
+                  <Text className="text-[12px] text-white/55" numberOfLines={1}>
+                    {[a.services?.find(Boolean)?.name, vehicleLabel(a.vehicles?.find(Boolean))].filter(Boolean).join(" · ")}
+                  </Text>
+                </View>
+                <View className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_META[a.status]?.color ?? "#fff" }} />
+              </Pressable>
+            ))}
+            {sameDay.length > 3 ? (
+              <Text className="px-3.5 pb-3 text-[13px] font-medium text-white/60">+{sameDay.length - 3} more that day</Text>
+            ) : (
+              <View className="h-1.5" />
+            )}
+          </View>
+        ) : null}
 
         <View className="flex-row items-center gap-2.5">
           <Pressable
@@ -199,7 +233,10 @@ export default function AdminOverviewScreen() {
     for (const a of upcoming) m.set(a.scheduledDate, (m.get(a.scheduledDate) ?? 0) + 1);
     return m;
   }, [upcoming]);
-  const [next, ...later] = upcoming;
+  const [next, ...rest] = upcoming;
+  // Jobs on the same day as "Next up" ride along inside its card; "Later" is everything after that day.
+  const sameDay = next ? rest.filter((a: any) => a.scheduledDate === next.scheduledDate) : [];
+  const later = next ? rest.filter((a: any) => a.scheduledDate !== next.scheduledDate) : rest;
   const awaitingConfirmation = upcoming.filter((a: any) => a.status === "pending").length;
 
   const change = Number(stats?.revenueChange ?? 0);
@@ -249,7 +286,7 @@ export default function AdminOverviewScreen() {
       </View>
 
       {next ? (
-        <NextUpCard apt={next} now={now} />
+        <NextUpCard apt={next} sameDay={sameDay} now={now} />
       ) : (
         <View className="items-center gap-1 rounded-[26px] bg-card px-5 py-8">
           <Icon sf="calendar.badge.checkmark" size={28} color={colors.accent} />
@@ -314,7 +351,7 @@ export default function AdminOverviewScreen() {
 
       {later.length ? (
         <Section
-          title="Later"
+          title="Coming up"
           action={
             later.length > 4 ? (
               <Pressable

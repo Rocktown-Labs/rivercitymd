@@ -304,7 +304,7 @@ export default function AdminGiftCardsScreen() {
             key={t.key}
             onPress={() => setViewTab(t.key)}
             className={`flex-1 items-center rounded-xl py-2 ${
-              viewTab === t.key ? "bg-card shadow-sm" : ""
+              viewTab === t.key ? "bg-card" : ""
             }`}
           >
             <Text

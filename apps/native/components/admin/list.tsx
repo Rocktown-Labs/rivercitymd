@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Platform, Pressable, View, useColorScheme } from "react-native";
 import { SymbolView, type SFSymbol } from "expo-symbols";
+import * as Haptics from "expo-haptics";
 import { ChevronRight } from "lucide-react-native";
 
 import { Text } from "@/components/ui/text";
@@ -90,9 +91,10 @@ export function Row({
   leading,
   trailing,
   badge,
+  action,
   onPress,
   destructive,
-  chevron = Boolean(onPress),
+  chevron = Boolean(onPress) && !action,
   first,
   accessibilityLabel,
 }: {
@@ -102,6 +104,8 @@ export function Row({
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
   badge?: number;
+  /** Accent text naming what a tap does, e.g. "Reschedule". */
+  action?: string;
   onPress?: () => void;
   destructive?: boolean;
   chevron?: boolean;
@@ -144,6 +148,11 @@ export function Row({
           <View className="min-w-[22px] items-center rounded-full bg-destructive px-1.5 py-0.5">
             <Text className="text-[12px] font-semibold text-white">{badge > 99 ? "99+" : badge}</Text>
           </View>
+        ) : null}
+        {action ? (
+          <Text className="text-[15px] font-medium" style={{ color: colors.accent }} numberOfLines={1}>
+            {action}
+          </Text>
         ) : null}
         {trailing}
         {chevron ? <ChevronRight size={17} color={colors.mutedForeground} /> : null}
@@ -207,3 +216,81 @@ export function Stat({
     </View>
   );
 }
+
+/** A section that shows a one-line summary and opens on tap. */
+export function CollapsibleSection({
+  title,
+  summary,
+  defaultOpen = false,
+  children,
+}: React.PropsWithChildren<{ title: string; summary?: string; defaultOpen?: boolean }>) {
+  const colors = useColors();
+  const [open, setOpen] = React.useState(defaultOpen);
+  return (
+    <View className="overflow-hidden rounded-2xl bg-card">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={`${title}${summary ? `, ${summary}` : ""}`}
+        onPress={() => setOpen((v) => !v)}
+        unstable_pressDelay={0}
+        className="min-h-[52px] flex-row items-center gap-3 px-4 py-3 active:bg-secondary"
+      >
+        <Text className="flex-1 text-[17px] font-semibold text-foreground">{title}</Text>
+        {summary ? (
+          <Text className="text-[15px] text-muted-foreground" numberOfLines={1}>
+            {summary}
+          </Text>
+        ) : null}
+        <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+          <ChevronRight size={17} color={colors.mutedForeground} />
+        </View>
+      </Pressable>
+      {open ? <View className="border-t border-border/70">{children}</View> : null}
+    </View>
+  );
+}
+
+/** iOS-style segmented control. The selected pill's shadow is a style, not a class, so it can switch safely. */
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: ReadonlyArray<{ key: T; label: string }>;
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <View className="flex-row rounded-[10px] bg-secondary p-[3px]">
+      {options.map((s) => {
+        const on = s.key === value;
+        return (
+          <Pressable
+            key={s.key}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            onPress={() => {
+              if (!on) void Haptics.selectionAsync();
+              onChange(s.key);
+            }}
+            className={cn("flex-1 items-center rounded-[8px] py-1.5", on ? "bg-card" : "bg-transparent")}
+            style={on ? SELECTED_SHADOW : undefined}
+          >
+            <Text className={cn("text-[13px]", on ? "font-semibold text-foreground" : "font-medium text-muted-foreground")}>
+              {s.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const SELECTED_SHADOW = {
+  shadowColor: "#000",
+  shadowOpacity: 0.1,
+  shadowRadius: 3,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 1,
+} as const;
