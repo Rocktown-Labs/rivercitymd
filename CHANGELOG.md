@@ -2,7 +2,7 @@
 
 All notable changes to the River City Mobile Detailing project are documented in this file, structured by releases and version numbers derived from the repository's git commit history.
 
-## [v0.1.10] - 2026-12-16
+## [v0.1.11] - 2026-12-16
 ### Changed
 - Redesign the native admin app in an iOS-native style: Liquid Glass tabs with a stack per tab, large titles, grouped lists and native sheets.
 - Native Overview: a "Next up" card with countdown, directions and same-day jobs, a week strip, and month revenue with a six-month curve.
@@ -18,6 +18,20 @@ All notable changes to the River City Mobile Detailing project are documented in
 - Native booking vehicle condition switches rendering as empty cards.
 - Native invoices: paid invoices no longer show a balance due; dates fall back to paid or due date; plain payment error messages; customer names on admin invoices.
 - Checkout replaces a saved Stripe customer that no longer exists in Stripe instead of failing with "No such customer".
+- Native booking: a gift card counts against what is charged today, prices keep their cents, and Adjust work waits for the new price before Apply.
+
+## [v0.1.10] - 2026-12-15
+### Fixed
+- Show appointment dates in the local calendar day on the admin Overview "Upcoming Appointments" list and customer Reviews (they were one day early).
+- Show each booking payment option's own amount ("Pay Full Price Now" showed the deposit).
+- Run the `confirmBookingCheckout` fallback on the web booking success page so a slow or missing Stripe webhook no longer leaves signed-in customers stuck on "Finishing your booking...".
+- Fix the booking claim page dropping its redirect, which left signed-in customers on "Attaching your booking..." after the booking was already attached.
+- Stop flagging "Please select a time" as soon as a date is picked, and clear it when a time is chosen.
+- Reuse the customer's matching saved vehicle at checkout instead of creating a duplicate.
+- Stack the admin Appointments and Customers page headers on phones so the buttons no longer overlap the title.
+
+### Changed
+- Restyle the customer dashboard gift card wallet balance card to match the real black-and-gold gift card.
 
 ## [v0.1.9] - 2026-12-15
 ### Fixed

@@ -111,7 +111,7 @@ export default function AppointmentsClient({}: Props) {
   if (appointmentsQuery === undefined) {
     return (
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-3xl font-bold">Appointments</h2>
             <p className="mt-1 text-muted-foreground">Manage all customer appointments</p>
@@ -476,7 +476,7 @@ export default function AppointmentsClient({}: Props) {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-3xl font-bold">Appointments</h2>
           <p className="text-muted-foreground">Manage your appointments and schedule</p>

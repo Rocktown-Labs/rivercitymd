@@ -19,7 +19,7 @@ import {
   CreditCard,
 } from "lucide-react";
 import Link from "next/link";
-import { formatTime12h } from "@/lib/time";
+import { formatTime12h, formatDateString } from "@/lib/time";
 import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
@@ -135,12 +135,7 @@ export default function DashboardClient({}: Props) {
             <div className="space-y-4">
               {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
               {upcomingAppointments.slice(0, 4).map((appointment: any) => {
-                const date = new Date(appointment.scheduledDate);
-                const formattedDate = date.toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                });
+                const formattedDate = formatDateString(appointment.scheduledDate);
 
                 return (
                   <div

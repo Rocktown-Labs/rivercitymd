@@ -1237,7 +1237,7 @@ function BookingFlowContent({ auth }: { auth: BookingAuthState }) {
     });
     step1Form.setValue("scheduledTime", "", {
       shouldDirty: true,
-      shouldValidate: true,
+      shouldValidate: false,
     });
   }, [bookingReadiness?.isReady, nextBookableDate, step1Form]);
 
@@ -1915,9 +1915,10 @@ function BookingFlowContent({ auth }: { auth: BookingAuthState }) {
                           const userTimezoneOffset = date.getTimezoneOffset() * 60000;
                           const adjustedDate = new Date(date.getTime() + userTimezoneOffset);
                           field.onChange(adjustedDate);
+                          // Clear the old time without flagging it: the customer hasn't picked one yet.
                           step1Form.setValue("scheduledTime", "", {
                             shouldDirty: true,
-                            shouldValidate: true,
+                            shouldValidate: false,
                           });
                         }}
                         className="bg-background border-border text-foreground"
@@ -1944,7 +1945,12 @@ function BookingFlowContent({ auth }: { auth: BookingAuthState }) {
                             : ""
                         }
                         selectedTime={field.value}
-                        onTimeSelect={(time) => field.onChange(time)}
+                        onTimeSelect={(time) =>
+                          step1Form.setValue("scheduledTime", time, {
+                            shouldDirty: true,
+                            shouldValidate: true,
+                          })
+                        }
                         serviceDuration={schedulingDuration}
                       />
                     </FormControl>
@@ -3059,6 +3065,13 @@ function BookingFlowContent({ auth }: { auth: BookingAuthState }) {
             0,
             Math.round((dueNow - giftCardAppliedNow) * 100) / 100,
           );
+          // Each payment option shows what it would charge, not what the selected option charges.
+          const dueNowFor = (option: "deposit" | "full" | "in_person") => {
+            const due = option === "full" ? discountedTotal : Math.min(depositTotal, discountedTotal);
+            const giftCard =
+              appliedGiftCard && giftCardStatus === "valid" ? Math.min(appliedGiftCard.appliedAmount, due) : 0;
+            return Math.max(0, Math.round((due - giftCard) * 100) / 100);
+          };
 
           return (
             <div className="space-y-6">
@@ -3294,7 +3307,7 @@ function BookingFlowContent({ auth }: { auth: BookingAuthState }) {
                     <div>
                       <span className="font-semibold text-sm text-foreground">Pay Deposit Now</span>
                       <span className="text-xs text-muted-foreground block mt-0.5">
-                        ${finalDueNow.toFixed(2)} deposit now, remaining balance invoiced after service
+                        ${dueNowFor("deposit").toFixed(2)} deposit now, remaining balance invoiced after service
                       </span>
                     </div>
                   </label>
@@ -3316,7 +3329,7 @@ function BookingFlowContent({ auth }: { auth: BookingAuthState }) {
                     <div>
                       <span className="font-semibold text-sm text-foreground">Pay Full Price Now</span>
                       <span className="text-xs text-muted-foreground block mt-0.5">
-                        ${finalDueNow.toFixed(2)} — pay entire amount upfront
+                        ${dueNowFor("full").toFixed(2)} — pay entire amount upfront
                       </span>
                     </div>
                   </label>
@@ -3338,7 +3351,7 @@ function BookingFlowContent({ auth }: { auth: BookingAuthState }) {
                     <div>
                       <span className="font-semibold text-sm text-foreground">Pay Remaining in Person</span>
                       <span className="text-xs text-muted-foreground block mt-0.5">
-                        ${finalDueNow.toFixed(2)} deposit now, pay balance in cash/card at service
+                        ${dueNowFor("in_person").toFixed(2)} deposit now, pay balance in cash/card at service
                       </span>
                     </div>
                   </label>

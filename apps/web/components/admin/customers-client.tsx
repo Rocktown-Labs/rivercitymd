@@ -223,7 +223,7 @@ export default function CustomersClient() {
   if (customersQuery === undefined) {
     return (
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-3xl font-bold">Customers</h2>
             <p className="mt-1 text-muted-foreground">Manage your customer database</p>
@@ -268,12 +268,12 @@ export default function CustomersClient() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-3xl font-bold">Customers</h2>
           <p className="text-muted-foreground">Manage your customer relationships</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
             onClick={async () => {
