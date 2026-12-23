@@ -2,6 +2,10 @@
 
 All notable changes to the River City Mobile Detailing project are documented in this file, structured by releases and version numbers derived from the repository's git commit history.
 
+## [v0.1.11] - 2026-12-23
+### Added
+- Dedicated `1200x630` front-and-back gift card Open Graph image (`/og-gift-cards.png`) and route-specific Open Graph, Twitter, and canonical metadata for `/gift-cards`.
+
 ## [v0.1.10] - 2026-12-15
 ### Fixed
 - Show appointment dates in the local calendar day on the admin Overview "Upcoming Appointments" list and customer Reviews (they were one day early).
