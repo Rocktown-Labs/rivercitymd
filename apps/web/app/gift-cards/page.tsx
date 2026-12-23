@@ -3,10 +3,49 @@ import type { Metadata } from "next";
 import Navbar from "@/components/home/navbar";
 import { GiftCardPurchaseClient } from "@/components/gift-cards/gift-card-purchase-client";
 
+const giftCardsTitle = "Gift Cards — River City Mobile Detailing";
+const giftCardsDescription =
+  "Give them that new-car feeling. Buy a River City Mobile Detailing gift card, send it by email, or print it at home. Never expires.";
+const giftCardsOgImage = "/og-gift-cards.png";
+const giftCardsOgImageAlt =
+  "River City Mobile Detailing gift card front and back preview";
+
 export const metadata: Metadata = {
-  title: "Gift Cards — River City Mobile Detailing",
-  description:
-    "Give the gift of a clean car. Buy a River City Mobile Detailing gift card, send it by email, or print it at home.",
+  title: giftCardsTitle,
+  description: giftCardsDescription,
+  alternates: {
+    canonical: "/gift-cards",
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: "/gift-cards",
+    siteName: "River City Mobile Detailing",
+    title: giftCardsTitle,
+    description: giftCardsDescription,
+    images: [
+      {
+        url: giftCardsOgImage,
+        width: 1200,
+        height: 630,
+        alt: giftCardsOgImageAlt,
+        type: "image/png",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: giftCardsTitle,
+    description: giftCardsDescription,
+    images: [
+      {
+        url: giftCardsOgImage,
+        width: 1200,
+        height: 630,
+        alt: giftCardsOgImageAlt,
+      },
+    ],
+  },
 };
 
 export default async function GiftCardsPage({
