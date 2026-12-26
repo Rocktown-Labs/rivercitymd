@@ -4,7 +4,6 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import {
-  ArrowLeft,
   CheckCircle2,
   CreditCard,
   DollarSign,
@@ -17,7 +16,7 @@ import {
 import { api } from "@rivercitymd/backend/convex/_generated/api";
 import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 import { EmptyState } from "@/components/empty-state";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -25,6 +24,8 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
+import { formatDay, formatTime } from "@/lib/format";
 
 type InvoiceStatus = "draft" | "sent" | "paid" | "overdue";
 
@@ -91,7 +92,7 @@ export default function AdminPaymentsScreen() {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     const invNum = inv.invoiceNumber?.toLowerCase().includes(q);
-    const userMatch = inv.user?.name?.toLowerCase().includes(q);
+    const userMatch = inv.customer?.toLowerCase().includes(q);
     return invNum || userMatch;
   });
 
@@ -207,28 +208,9 @@ export default function AdminPaymentsScreen() {
   );
 
   return (
-    <Screen>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.back()}
-        className="flex-row items-center gap-1.5 self-start active:opacity-70"
-      >
-        <ArrowLeft size={18} color={THEME.light.foreground} />
-        <Text className="text-sm font-semibold">More Menu</Text>
-      </Pressable>
+    <Screen native>
 
-      <ScreenHeader
-        eyebrow="Billing"
-        title="Payments & Invoices"
-        description="Track customer invoices, payment statuses, and collected deposits."
-      />
-
-      <Input
-        placeholder="Search by invoice # or customer name"
-        value={searchQuery}
-        onChangeText={setSearchQuery}
-        leftIcon={<Search size={18} color={THEME.light.mutedForeground} />}
-      />
+      <HeaderSearch placeholder="Invoice # or customer" onChange={setSearchQuery} />
 
       {filtered.length ? (
         <View className="gap-3">
@@ -248,7 +230,7 @@ export default function AdminPaymentsScreen() {
                         #{inv.invoiceNumber}
                       </Text>
                       <Text className="text-xs text-muted-foreground">
-                        {inv.user?.name || "Customer"}
+                        {inv.customer || "Customer"}
                       </Text>
                     </View>
                     <Badge
@@ -266,7 +248,7 @@ export default function AdminPaymentsScreen() {
 
                   <View className="flex-row items-center justify-between border-t border-border pt-2.5">
                     <Text className="text-xs text-muted-foreground">
-                      Due {inv.dueDate}
+                      Due {formatDay(inv.dueDate)}
                     </Text>
                     <Text className="font-extrabold text-base text-accent">
                       ${inv.total?.toFixed(2) || "0.00"}
@@ -321,7 +303,7 @@ export default function AdminPaymentsScreen() {
               <View className="flex-row items-center justify-between">
                 <Text className="text-xs text-muted-foreground">Due date</Text>
                 <Text className="text-xs font-semibold">
-                  {selectedInvoice.dueDate}
+                  {formatDay(selectedInvoice.dueDate)}
                 </Text>
               </View>
               <View className="flex-row items-center justify-between">
@@ -362,8 +344,8 @@ export default function AdminPaymentsScreen() {
                   Appointment
                 </Text>
                 <Text className="text-sm font-semibold">
-                  {selectedInvoice.appointment.scheduledDate} ·{" "}
-                  {selectedInvoice.appointment.scheduledTime}
+                  {formatDay(selectedInvoice.appointment.scheduledDate)} ·{" "}
+                  {formatTime(selectedInvoice.appointment.scheduledTime)}
                 </Text>
                 <Text className="text-xs text-muted-foreground">
                   {selectedInvoice.appointment.services

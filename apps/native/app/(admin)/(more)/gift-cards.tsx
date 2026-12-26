@@ -3,7 +3,6 @@ import { Alert, Linking, Pressable, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
-  ArrowLeft,
   Banknote,
   CreditCard,
   Gift,
@@ -18,7 +17,7 @@ import { api } from "@rivercitymd/backend/convex/_generated/api";
 import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
 import { EmptyState } from "@/components/empty-state";
 import { GiftCardVisual } from "@/components/gift-cards/gift-card-visual";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -26,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { HeaderActions, HeaderSearch } from "@/components/admin/stack";
 
 const SITE_URL = "https://rivercitymd.com";
 const PRESETS = [100, 200, 300, 400, 500];
@@ -251,34 +251,9 @@ export default function AdminGiftCardsScreen() {
   }, [customerSearch, customers]);
 
   return (
-    <Screen>
-      <View className="flex-row items-center justify-between">
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.back()}
-          className="flex-row items-center gap-1.5 active:opacity-70"
-        >
-          <ArrowLeft size={18} color={THEME.light.foreground} />
-          <Text className="text-sm font-semibold">More Menu</Text>
-        </Pressable>
-
-        <Button
-          size="sm"
-          onPress={() => setSellOpen(true)}
-          className="flex-row items-center gap-1.5"
-        >
-          <Plus size={14} color="#ffffff" />
-          <Text className="text-xs font-bold text-primary-foreground">
-            Sell Card
-          </Text>
-        </Button>
-      </View>
-
-      <ScreenHeader
-        eyebrow="Administration"
-        title="Gift Cards"
-        description="Issue gift cards by Stripe link or cash, track liability, and manage balances."
-      />
+    <Screen native>
+      <HeaderActions actions={[{ sf: "plus", label: "Sell a gift card", onPress: () => setSellOpen(true) }]} />
+      <HeaderSearch placeholder="Purchaser, recipient or last 4" onChange={setSearch} />
 
       {/* Stats */}
       {stats ? (
@@ -329,7 +304,7 @@ export default function AdminGiftCardsScreen() {
             key={t.key}
             onPress={() => setViewTab(t.key)}
             className={`flex-1 items-center rounded-xl py-2 ${
-              viewTab === t.key ? "bg-card shadow-sm" : ""
+              viewTab === t.key ? "bg-card" : ""
             }`}
           >
             <Text
@@ -458,11 +433,6 @@ export default function AdminGiftCardsScreen() {
       {/* Search & Status Filter */}
       {viewTab === "cards" ? (
       <>
-      <Input
-        value={search}
-        onChangeText={setSearch}
-        placeholder="Search by purchaser, recipient, or last 4"
-      />
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View className="flex-row gap-2">

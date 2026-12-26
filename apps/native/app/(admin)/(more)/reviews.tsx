@@ -3,13 +3,14 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useQuery } from "convex/react";
 import { router } from "expo-router";
 import { api } from "@rivercitymd/backend/convex/_generated/api";
-import { ArrowLeft, Star, User } from "lucide-react-native";
+import { Star, User } from "lucide-react-native";
 
 import { EmptyState } from "@/components/empty-state";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Card, CardContent } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { THEME } from "@/lib/theme";
+import { formatDay } from "@/lib/format";
 
 export default function AdminReviewsScreen() {
   const currentUser = useQuery(api.users.getCurrentUser);
@@ -17,21 +18,7 @@ export default function AdminReviewsScreen() {
   const reviews = useQuery(api.reviews.listForAdmin, isAdmin ? {} : "skip");
 
   return (
-    <Screen>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.back()}
-        className="flex-row items-center gap-1.5 self-start active:opacity-70"
-      >
-        <ArrowLeft size={18} color={THEME.light.foreground} />
-        <Text className="text-sm font-semibold">More Menu</Text>
-      </Pressable>
-
-      <ScreenHeader
-        eyebrow="Feedback"
-        title="Customer Reviews"
-        description="Inspect customer ratings, testimonials, and service experiences."
-      />
+    <Screen native>
 
       {reviews?.length ? (
         <View className="gap-3">
@@ -41,7 +28,7 @@ export default function AdminReviewsScreen() {
                 <View className="flex-row items-start justify-between">
                   <View className="flex-1 gap-0.5">
                     <Text className="font-bold text-base">{rev.user?.name || "Verified Customer"}</Text>
-                    <Text className="text-xs text-muted-foreground">{rev.appointment?.scheduledDate || "Past Service"}</Text>
+                    <Text className="text-xs text-muted-foreground">{rev.appointment?.scheduledDate ? formatDay(rev.appointment.scheduledDate) : "Past service"}</Text>
                   </View>
 
                   <View className="flex-row gap-0.5">

@@ -3,7 +3,6 @@ import { ActivityIndicator, Pressable, View } from "react-native";
 import { useQuery } from "convex/react";
 import { router } from "expo-router";
 import {
-  ArrowLeft,
   DollarSign,
   TrendingDown,
   TrendingUp,
@@ -11,7 +10,7 @@ import {
 } from "lucide-react-native";
 
 import { api } from "@rivercitymd/backend/convex/_generated/api";
-import { Screen, ScreenHeader } from "@/components/screen";
+import { Screen } from "@/components/screen";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { GlassSurface } from "@/components/ui/glass-surface";
@@ -26,7 +25,7 @@ export default function AnalyticsScreen() {
 
   if (!analytics || !monthlyStats) {
     return (
-      <Screen>
+      <Screen native>
         <View className="flex-1 items-center justify-center gap-3 py-20">
           <ActivityIndicator size="small" color={THEME.light.accent} />
           <Text className="text-sm text-muted-foreground">
@@ -43,21 +42,7 @@ export default function AnalyticsScreen() {
   );
 
   return (
-    <Screen>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.back()}
-        className="flex-row items-center gap-1.5 self-start active:opacity-70"
-      >
-        <ArrowLeft size={18} color={THEME.light.foreground} />
-        <Text className="text-sm font-semibold">Back</Text>
-      </Pressable>
-
-      <ScreenHeader
-        eyebrow="Business Intelligence"
-        title="Analytics"
-        description="Revenue, bookings, customer retention, and service trends."
-      />
+    <Screen native>
 
       <View className="flex-row gap-3">
         <GlassSurface style={{ flex: 1, borderRadius: 20, padding: 14 }}>

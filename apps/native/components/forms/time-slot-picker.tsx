@@ -2,20 +2,8 @@ import * as React from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { useQuery } from "convex/react";
 import { api } from "@rivercitymd/backend/convex/_generated/api";
-import {
-  Calendar,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  Clock,
-  Sun,
-  Sunrise,
-} from "lucide-react-native";
 
-import { Card, CardContent } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
-import { Badge } from "@/components/ui/badge";
-import { Modal } from "@/components/ui/modal";
 import { THEME } from "@/lib/theme";
 
 import type { Id } from "@rivercitymd/backend/convex/_generated/dataModel";
@@ -78,7 +66,6 @@ export function TimeSlotPicker({
   const handleTimeChange = onTimeChange || onSelectTime || (() => {});
   const resolvedDuration = duration ?? durationMinutes;
 
-  const [isPickerModalOpen, setIsPickerModalOpen] = React.useState(false);
   const days = React.useMemo(() => getNextDays(14), []);
 
   // Initialize selectedDate if empty
@@ -149,290 +136,104 @@ export function TimeSlotPicker({
     });
   }, [availableSlots]);
 
-  return (
-    <View className="gap-4">
-      {/* Date Picker Horizontal Bar */}
-      <View className="gap-2">
-        <View className="flex-row items-center justify-between">
-          <Text className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Select Date
-          </Text>
-          {selectedDate ? (
-            <Text className="text-xs font-semibold text-accent">
-              {new Date(`${selectedDate}T12:00:00`).toLocaleDateString("en-US", {
-                weekday: "long",
-                month: "short",
-                day: "numeric",
-              })}
-            </Text>
-          ) : null}
-        </View>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          className="-mx-1"
-          contentContainerStyle={{ paddingHorizontal: 4, gap: 8 }}
-        >
-          {days.map((item) => {
-            const isSelected = selectedDate === item.date;
+  const renderGroup = (label: string, slots: typeof availableSlots) =>
+    slots.length ? (
+      <View className="gap-2.5">
+        <Text className="text-[13px] font-semibold uppercase tracking-[0.6px] text-muted-foreground">
+          {label}
+        </Text>
+        <View className="flex-row flex-wrap" style={{ gap: 8 }}>
+          {slots.map((slot) => {
+            const isSelected = selectedTime === slot.time;
             return (
               <Pressable
-                key={item.date}
-                accessibilityRole="button"
-                onPress={() => {
-                  handleDateChange(item.date);
-                  handleTimeChange(""); // Reset selected time on date change
+                key={slot.time}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: isSelected }}
+                onPress={() => handleTimeChange(slot.time)}
+                className="items-center justify-center rounded-xl py-3 active:opacity-70"
+                style={{
+                  width: "31.5%",
+                  backgroundColor: isSelected ? THEME.light.accent : THEME.light.card,
                 }}
-                className={`min-w-16 items-center justify-center rounded-2xl border px-3.5 py-3 ${
-                  isSelected
-                    ? "border-accent bg-accent"
-                    : "border-border bg-card"
-                }`}
               >
                 <Text
-                  className={`text-[11px] font-semibold uppercase tracking-wider ${
-                    isSelected ? "text-primary-foreground" : "text-muted-foreground"
-                  }`}
+                  className="text-[15px] font-semibold"
+                  style={{ color: isSelected ? "#fff" : THEME.light.foreground }}
                 >
-                  {item.dayOfWeek}
-                </Text>
-                <Text
-                  className={`my-0.5 text-xl font-bold ${
-                    isSelected ? "text-primary-foreground" : "text-foreground"
-                  }`}
-                >
-                  {item.dayNum}
-                </Text>
-                <Text
-                  className={`text-[10px] ${
-                    isSelected ? "text-primary-foreground" : "text-muted-foreground"
-                  }`}
-                >
-                  {item.month}
+                  {formatTime12h(slot.time)}
                 </Text>
               </Pressable>
             );
           })}
-        </ScrollView>
-      </View>
-
-      {/* Dropdown Time Picker Trigger */}
-      <View className="gap-2">
-        <View className="flex-row items-center justify-between">
-          <Text className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Arrival Time
-          </Text>
-          {resolvedDuration ? (
-            <Badge variant="secondary" size="sm" label={`Est. ${resolvedDuration} mins`} />
-          ) : null}
         </View>
-
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setIsPickerModalOpen(true)}
-          disabled={isLoading || availableSlots.length === 0}
-          className={`flex-row items-center justify-between rounded-2xl border p-4 active:bg-secondary/40 ${
-            selectedTime
-              ? "border-accent bg-accent/5"
-              : availableSlots.length === 0
-                ? "border-border bg-muted/40 opacity-70"
-                : "border-border bg-card"
-          }`}
-        >
-          <View className="flex-row items-center gap-3 flex-1">
-            <View
-              className={`h-10 w-10 items-center justify-center rounded-xl ${
-                selectedTime ? "bg-accent" : "bg-secondary"
-              }`}
-            >
-              <Clock
-                size={20}
-                color={
-                  selectedTime
-                    ? THEME.light.accentForeground
-                    : THEME.light.foreground
-                }
-              />
-            </View>
-
-            <View className="flex-1">
-              <Text className="text-xs text-muted-foreground uppercase font-semibold tracking-wider">
-                {selectedTime ? "Selected Arrival Time" : "Choose Start Window"}
-              </Text>
-              <Text className="text-base font-bold text-foreground">
-                {isLoading
-                  ? "Checking availability..."
-                  : selectedTime
-                    ? formatTime12h(selectedTime)
-                    : availableSlots.length === 0
-                      ? "No slots available today"
-                      : `${availableSlots.length} available slots (Tap to choose)`}
-              </Text>
-            </View>
-          </View>
-
-          <View className="flex-row items-center gap-2">
-            {selectedTime ? (
-              <Badge variant="accent" size="sm" label="Confirmed" />
-            ) : (
-              <ChevronDown size={20} color={THEME.light.mutedForeground} />
-            )}
-          </View>
-        </Pressable>
-
-        {/* Inline Quick-Select Pills if Time is Not Yet Selected */}
-        {!selectedTime && availableSlots.length > 0 ? (
-          <View className="mt-1 gap-2">
-            <Text className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Quick Select Available Hours:
-            </Text>
-            <View className="flex-row flex-wrap gap-2">
-              {availableSlots.slice(0, 6).map((slot) => (
-                <Pressable
-                  key={slot.time}
-                  accessibilityRole="button"
-                  onPress={() => handleTimeChange(slot.time)}
-                  className="rounded-xl border border-border bg-card px-3.5 py-2 active:bg-secondary"
-                >
-                  <Text className="text-xs font-semibold text-foreground">
-                    {formatTime12h(slot.time)}
-                  </Text>
-                </Pressable>
-              ))}
-              {availableSlots.length > 6 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setIsPickerModalOpen(true)}
-                  className="rounded-xl border border-accent/30 bg-accent/10 px-3 py-2 active:opacity-70"
-                >
-                  <Text className="text-xs font-bold text-accent">
-                    +{availableSlots.length - 6} more
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
       </View>
+    ) : null;
 
-      {/* Full Time Slot Picker Bottom Sheet Modal */}
-      <Modal
-        visible={isPickerModalOpen}
-        onClose={() => setIsPickerModalOpen(false)}
-        title="Select Arrival Time"
-        description={
-          selectedDate
-            ? `Available start windows for ${new Date(`${selectedDate}T12:00:00`).toLocaleDateString("en-US", {
-                weekday: "long",
-                month: "short",
-                day: "numeric",
-              })}`
-            : "Choose an available start window"
-        }
+  return (
+    <View className="gap-6">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        className="-mx-4"
+        contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
       >
-        <ScrollView className="max-h-[60vh]" showsVerticalScrollIndicator={false}>
-          <View className="gap-5 py-2">
-            {availableSlots.length === 0 ? (
-              <View className="items-center justify-center py-8 gap-2">
-                <Calendar size={24} color={THEME.light.mutedForeground} />
-                <Text className="text-center font-semibold text-foreground">
-                  No Remaining Slots Today
-                </Text>
-                <Text className="text-center text-xs text-muted-foreground">
-                  All start times for this day have passed or are booked. Please select another date.
-                </Text>
-              </View>
-            ) : (
-              <>
-                {/* Morning Section */}
-                {morningSlots.length > 0 ? (
-                  <View className="gap-2.5">
-                    <View className="flex-row items-center gap-1.5">
-                      <Sunrise size={16} color={THEME.light.accent} />
-                      <Text className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                        Morning Hours
-                      </Text>
-                    </View>
-                    <View className="gap-2">
-                      {morningSlots.map((slot) => {
-                        const isSelected = selectedTime === slot.time;
-                        return (
-                          <Pressable
-                            key={slot.time}
-                            accessibilityRole="button"
-                            onPress={() => {
-                              handleTimeChange(slot.time);
-                              setIsPickerModalOpen(false);
-                            }}
-                            className={`flex-row items-center justify-between rounded-xl border p-3.5 ${
-                              isSelected
-                                ? "border-accent bg-accent/10"
-                                : "border-border bg-card active:bg-secondary"
-                            }`}
-                          >
-                            <View className="flex-row items-center gap-3">
-                              <Clock size={16} color={isSelected ? THEME.light.accent : THEME.light.mutedForeground} />
-                              <Text className={`font-semibold ${isSelected ? "text-accent font-bold" : "text-foreground"}`}>
-                                {formatTime12h(slot.time)}
-                              </Text>
-                            </View>
-                            {isSelected ? (
-                              <Check size={18} color={THEME.light.accent} />
-                            ) : null}
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
-                ) : null}
+        {days.map((item, i) => {
+          const isSelected = selectedDate === item.date;
+          return (
+            <Pressable
+              key={item.date}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSelected }}
+              accessibilityLabel={`${item.dayOfWeek} ${item.month} ${item.dayNum}`}
+              onPress={() => {
+                handleDateChange(item.date);
+                handleTimeChange("");
+              }}
+              className="w-[58px] items-center gap-1 rounded-2xl py-3 active:opacity-70"
+              style={{ backgroundColor: isSelected ? THEME.light.foreground : THEME.light.card }}
+            >
+              <Text
+                className="text-[12px] font-medium"
+                style={{ color: isSelected ? "rgba(255,255,255,0.7)" : THEME.light.mutedForeground }}
+              >
+                {i === 0 ? "Today" : item.dayOfWeek}
+              </Text>
+              <Text
+                className="text-[20px] font-semibold"
+                style={{ color: isSelected ? "#fff" : THEME.light.foreground }}
+              >
+                {item.dayNum}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
 
-                {/* Afternoon Section */}
-                {afternoonSlots.length > 0 ? (
-                  <View className="gap-2.5">
-                    <View className="flex-row items-center gap-1.5">
-                      <Sun size={16} color={THEME.light.accent} />
-                      <Text className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                        Afternoon Hours
-                      </Text>
-                    </View>
-                    <View className="gap-2">
-                      {afternoonSlots.map((slot) => {
-                        const isSelected = selectedTime === slot.time;
-                        return (
-                          <Pressable
-                            key={slot.time}
-                            accessibilityRole="button"
-                            onPress={() => {
-                              handleTimeChange(slot.time);
-                              setIsPickerModalOpen(false);
-                            }}
-                            className={`flex-row items-center justify-between rounded-xl border p-3.5 ${
-                              isSelected
-                                ? "border-accent bg-accent/10"
-                                : "border-border bg-card active:bg-secondary"
-                            }`}
-                          >
-                            <View className="flex-row items-center gap-3">
-                              <Clock size={16} color={isSelected ? THEME.light.accent : THEME.light.mutedForeground} />
-                              <Text className={`font-semibold ${isSelected ? "text-accent font-bold" : "text-foreground"}`}>
-                                {formatTime12h(slot.time)}
-                              </Text>
-                            </View>
-                            {isSelected ? (
-                              <Check size={18} color={THEME.light.accent} />
-                            ) : null}
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
-                ) : null}
-              </>
-            )}
-          </View>
-        </ScrollView>
-      </Modal>
+      {resolvedDuration ? (
+        <Text className="-mt-2 text-[14px] text-muted-foreground">
+          {selectedDate
+            ? new Date(`${selectedDate}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
+            : ""}
+          {` · takes about ${Math.floor(resolvedDuration / 60) ? `${Math.floor(resolvedDuration / 60)}h ` : ""}${resolvedDuration % 60 ? `${resolvedDuration % 60}m` : ""}`.trimEnd()}
+        </Text>
+      ) : null}
+
+      {isLoading ? (
+        <View className="items-center py-8">
+          <ActivityIndicator color={THEME.light.accent} />
+        </View>
+      ) : availableSlots.length === 0 ? (
+        <View className="items-center gap-1 rounded-2xl bg-card px-6 py-8">
+          <Text className="text-[16px] font-semibold text-foreground">Fully booked</Text>
+          <Text className="text-center text-[14px] text-muted-foreground">Try another day.</Text>
+        </View>
+      ) : (
+        <>
+          {renderGroup("Morning", morningSlots)}
+          {renderGroup("Afternoon", afternoonSlots)}
+        </>
+      )}
     </View>
   );
 }
