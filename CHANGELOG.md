@@ -2,7 +2,7 @@
 
 All notable changes to the River City Mobile Detailing project are documented in this file, structured by releases and version numbers derived from the repository's git commit history.
 
-## [v0.1.11] - 2026-12-16
+## [v0.1.12] - 2026-12-26
 ### Changed
 - Redesign the native admin app in an iOS-native style: Liquid Glass tabs with a stack per tab, large titles, grouped lists and native sheets.
 - Native Overview: a "Next up" card with countdown, directions and same-day jobs, a week strip, and month revenue with a six-month curve.
@@ -19,6 +19,10 @@ All notable changes to the River City Mobile Detailing project are documented in
 - Native invoices: paid invoices no longer show a balance due; dates fall back to paid or due date; plain payment error messages; customer names on admin invoices.
 - Checkout replaces a saved Stripe customer that no longer exists in Stripe instead of failing with "No such customer".
 - Native booking: a gift card counts against what is charged today, prices keep their cents, and Adjust work waits for the new price before Apply.
+
+## [v0.1.11] - 2026-12-23
+### Added
+- Dedicated `1200x630` front-and-back gift card Open Graph image (`/og-gift-cards.png`) and route-specific Open Graph, Twitter, and canonical metadata for `/gift-cards`.
 
 ## [v0.1.10] - 2026-12-15
 ### Fixed
